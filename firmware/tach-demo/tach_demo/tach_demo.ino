@@ -1,6 +1,10 @@
-// Neon tach demo for the Waveshare ESP32-S3-LCD-2.8C (480x480 round, ST7701 RGB panel).
-// Standalone: no hub, no CAN. Real tach face art + rotating needle, day or night, with a frames-per-second counter.
-// BOOT button:  click        = day / night
+// Neon tach for the Waveshare ESP32-S3-LCD-2.8C (480x480 round, ST7701 RGB panel).
+// On the cluster CAN bus (2026-11-29): needle from Haltech 0x360, night / brightness / shutdown fade / selection cue
+// from the hub's 0x6A1, live ODO or TRIP readout from 0x6A0. CAN board #2: GPIO43 (UART TXD) -> CTX, GPIO44 (RXD) -> CRX.
+// Without CAN it falls back to the original demo: if no 0x360 arrives for 1 s the needle runs the simulation below,
+// and without the hub (no 0x6A1 for 2 s) the BOOT click toggles day / night and the readout shows ODO 123416.
+// Not done yet on this screen: boost face (0x6A1 bit 2 is ignored), alert flashing (0x6A3).
+// BOOT button:  click        = day / night (only while no hub is heard)
 //               double-click = mode: DRIVE (simulated driving) -> SWEEP (continuous 0-8000-0) -> HOLD (needle still)
 //               long press   = sweep speed: 2 s -> 1 s -> 0.5 s -> 0.25 s per 0-8000 pass
 // FPS is shown at the bottom of the screen and printed to the Serial Monitor (115200) once a second.
@@ -17,6 +21,9 @@
 #include "needle_render.h"   // copy of firmware/gauge/needle_render.h (tools/sync_shared.sh)
 #include <AnimatedGIF.h>      // Library Manager: "AnimatedGIF" by Larry Bank
 #include "startup_gif.h"      // owner-supplied startup animation (firmware/tach-demo/startup.gif)
+#include "can_bus.h"          // copies of firmware/gauge/*.h (tools/sync_shared.sh)
+#include "cluster_frames.h"
+#include "haltech_can.h"
 
 // Startup sequence (owner 2026-10-26, power-on only, never repeated): fade the GIF in, play it ONCE, zoomed to fill
 // the full 480 px height (x1.33; the sides are cropped and the round screen clips the corners). The GIF is cut before the white "neon" card
@@ -40,10 +47,20 @@ struct Box { int x0, y0, x1, y1; };      // x1/y1 exclusive
 #define FPS_LOCK 30
 // Print time per step (restore / needle / wait) once a second: 1 = on.
 #define TIMING_PRINTS 1
+#define CAN_TX_PIN 43
+#define CAN_RX_PIN 44
+#define RPM_STALE_MS 1000               // no 0x360 this long: back to the simulated needle
+#define FADE_MS 1000                    // shutdown_fade_ms; also the slew for brightness changes
+#define CUE_MAX_PX 8                    // cue_width_max_px
+#define CUE_MIN_PX 4                    // cue_width_min_px
+#define CUE_PULSE_MS 1000               // cue_pulse_ms
+#define CUE_ODO_PAD 6                   // cue_odo_padding_px
+#define CUE_ODO_R 8                     // cue_odo_corner_radius_px
 // -------------------------------------------
 
 static const int W = 480, H = 480, BTN_BOOT = 0;
-static uint16_t *faceDay, *faceNight;     // decoded faces in PSRAM
+static uint16_t *faceDay, *faceNight;     // working faces in PSRAM (base + live readout)
+static uint16_t *baseDay, *baseNight;     // decoded art, never drawn on
 static uint16_t *fb[2];                   // the panel's two frame buffers
 static int back = 1;
 static uint32_t faceFadeStart = 0;          // millis() when the face fade-up began; 0 = done
@@ -101,6 +118,60 @@ float driveRpm(uint32_t ms) {
 float sweepRpm(uint32_t ms) {
   float pass = sweepPassS[sweepIdx] * 1000.0f, ph = fmodf(ms, 2 * pass) / pass;     // 0..2
   return 8000.0f * (ph < 1 ? ph : 2 - ph);
+}
+
+// ---- CAN state
+static HaltechData hd; static ClusterState hub; static ClusterDist dist;
+static uint8_t peakPct = BACKLIGHT_PCT;   // 0x6A4 byte 0 scaled to 0-100
+
+static inline uint16_t c565(const uint8_t *c) { return ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3); }
+static void blendMask(uint16_t *img, const uint8_t *m, int w, int h, int x0, int y0, uint16_t col) {
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { uint8_t a = m[y * w + x]; if (a) {
+    uint16_t &p = img[(y0 + y) * W + x0 + x]; p = nr::blend565(p, col, a); } }
+}
+// Live ODO / TRIP readout (layout from tools/odo/seg7.py, scaled with the face): baked into the working faces.
+static void drawReadout(uint16_t *face, const uint16_t *base, bool trip, uint32_t v01) {
+  for (int y = RO_BOX_Y0; y < RO_BOX_Y1; y++) memcpy(face + y * W + RO_BOX_X0, base + y * W + RO_BOX_X0, (RO_BOX_X1 - RO_BOX_X0) * 2);
+  char s[12];
+  if (trip) snprintf(s, sizeof s, "%lu", (unsigned long)(v01 % 100000)); else snprintf(s, sizeof s, "%lu", (unsigned long)((v01 / 10) % 1000000));
+  if (trip && strlen(s) < 2) { s[2] = 0; s[1] = s[0]; s[0] = '0'; }   // 0.x
+  const int n = strlen(s);
+  const float wt = (n - 1) * RO_PITCH + RO_CELL_W; const int x0 = (int)lrintf(RO_XC - wt / 2), y0 = (int)lrintf(RO_YC - RO_H / 2.0f);
+  const uint16_t col = c565(RO_RGB);
+  for (int i = 0; i < n; i++) blendMask(face, RO_DIGITS[s[i] - '0'], RO_DIGIT_W, RO_H, x0 + (int)lrintf(i * RO_PITCH), y0, col);
+  if (trip) {                                                    // decimal point in the gap after the second-to-last cell
+    float cx = x0 + (n - 2) * RO_PITCH + RO_CELL_W + (RO_PITCH - RO_CELL_W) / 2; int r = (int)ceilf(RO_DP / 2);
+    for (int y = y0 + RO_H - 2 * r; y < y0 + RO_H; y++) for (int x = (int)(cx - r); x < (int)(cx + r); x++) face[y * W + x] = col;
+  }
+  const uint8_t *lm = trip ? leg_trip : leg_odo; const int lw = trip ? LEG_TRIP_W : LEG_ODO_W, lh = trip ? LEG_TRIP_H : LEG_ODO_H;
+  blendMask(face, lm, lw, lh, (int)lrintf(RO_XC - lw / 2.0f), y0 - LEG_GAP - lh, c565(RO_LEGEND_RGB));
+}
+
+// Selection cue (BEHAVIOR.md section 1): ring just inside the overlay opening, or a rounded box around the readout.
+static const float RING_RO = OPENING_R_PX - 1.0f;
+static const int CB_X0 = RO_BOX_X0 - CUE_ODO_PAD - CUE_MAX_PX, CB_Y0 = RO_BOX_Y0 - CUE_ODO_PAD - CUE_MAX_PX;
+static const int CB_X1 = RO_BOX_X1 + CUE_ODO_PAD + CUE_MAX_PX, CB_Y1 = RO_BOX_Y1 + CUE_ODO_PAD + CUE_MAX_PX;
+static void ringSpans(uint16_t *dst, const uint16_t *face, float ro, float ri, uint16_t col) {   // face != null: restore
+  for (int y = 0; y < H; y++) {
+    float dy = y + 0.5f - 240.0f; if (fabsf(dy) >= ro) continue;
+    int xo = (int)(sqrtf(ro * ro - dy * dy)), xi = fabsf(dy) < ri ? (int)(sqrtf(ri * ri - dy * dy)) : 0;
+    int a0 = 240 - xo, a1 = 240 - xi, b0 = 240 + xi, b1 = 240 + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
+    uint16_t *r = dst + y * W;
+    if (face) { memcpy(r + a0, face + y * W + a0, (a1 - a0) * 2); memcpy(r + b0, face + y * W + b0, (b1 - b0) * 2); }
+    else { for (int x = a0; x < a1; x++) r[x] = col; for (int x = b0; x < b1; x++) r[x] = col; }
+  }
+}
+static bool inRRect(float x, float y, float x0, float y0, float x1, float y1, float r) {
+  if (x < x0 || x >= x1 || y < y0 || y >= y1) return false;
+  float cx = x < x0 + r ? x0 + r : x > x1 - r ? x1 - r : x, cy = y < y0 + r ? y0 + r : y > y1 - r ? y1 - r : y;
+  return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+static void odoCue(uint16_t *dst, int w, uint16_t col) {
+  const float x0 = RO_BOX_X0 - CUE_ODO_PAD - w, y0 = RO_BOX_Y0 - CUE_ODO_PAD - w, x1 = RO_BOX_X1 + CUE_ODO_PAD + w, y1 = RO_BOX_Y1 + CUE_ODO_PAD + w;
+  for (int y = CB_Y0; y < CB_Y1; y++) for (int x = CB_X0; x < CB_X1; x++) {
+    float px = x + 0.5f, py = y + 0.5f;
+    if (inRRect(px, py, x0, y0, x1, y1, CUE_ODO_R + w) && !inRRect(px, py, x0 + w, y0 + w, x1 - w, y1 - w, CUE_ODO_R)) dst[y * W + x] = col;
+  }
 }
 
 // ---- BOOT button: click / double-click / long press
@@ -194,8 +265,13 @@ void setup() {
   if (!psramFound()) { Serial.println("PSRAM MISSING: set Tools > PSRAM > OPI PSRAM"); }
   faceDay = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
   faceNight = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
-  decodeRLE(face_day_rle, sizeof(face_day_rle) / 2, faceDay);
-  decodeRLE(face_night_rle, sizeof(face_night_rle) / 2, faceNight);
+  baseDay = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
+  baseNight = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
+  decodeRLE(face_day_rle, sizeof(face_day_rle) / 2, baseDay);
+  decodeRLE(face_night_rle, sizeof(face_night_rle) / 2, baseNight);
+  memcpy(faceDay, baseDay, W * H * 2); memcpy(faceNight, baseNight, W * H * 2);
+  drawReadout(faceDay, baseDay, false, 1234160); drawReadout(faceNight, baseNight, false, 1234160);
+  Serial.printf("CAN %s (TX %d, RX %d)\n", canBegin(CAN_TX_PIN, CAN_RX_PIN) ? "up" : "FAILED", CAN_TX_PIN, CAN_RX_PIN);
   void *f0 = nullptr, *f1 = nullptr;
   esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 2, &f0, &f1); fb[0] = (uint16_t *)f0; fb[1] = (uint16_t *)f1;
   esp_lcd_rgb_panel_set_pclk(panel_handle, PCLK_HZ);
@@ -208,7 +284,7 @@ void setup() {
   needleNight = {toInternal(needle_night_rgb, NN), toInternal(needle_night_a, NN), NEEDLE_W, NEEDLE_H, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y};
   hubArt = {toInternal(hub_rgb, HN), toInternal(hub_a, HN), HUB_W, HUB_H, 0, 0};
   R.begin(FACE_PIVOT_X, FACE_PIVOT_Y, &hubArt);
-  Serial.printf("tach demo ready: fb %p %p\n", f0, f1);
+  Serial.printf("tach ready: fb %p %p\n", f0, f1);
 #if STARTUP_GIF
   playStartup();                                // power-on only; loop() then fades the face up
   faceFadeStart = millis(); if (!faceFadeStart) faceFadeStart = 1;
@@ -218,8 +294,26 @@ void setup() {
 void loop() {
   static uint32_t frames = 0, fpsT = 0, nextUs = 0, lastPanel = 0; static int fps = 0; static float holdRpm = 3000;
   static uint32_t tRestore = 0, tNeedle = 0, tWait = 0, tPace = 0;
+  // ---- CAN in
+  static bool localNight = false; static bool roTrip = false; static uint32_t roVal = 1234160; static bool roDirty[2] = {false, false};
+  { twai_message_t m; uint32_t nowMs = millis();
+    while (canRead(m)) {
+      if (m.extd || m.data_length_code < 8) continue;
+      if (m.identifier == ID_STATE) decodeState(m.data, nowMs, hub);
+      else if (m.identifier == ID_DIST) decodeDist(m.data, nowMs, dist);
+      else if (m.identifier == ID_SETTINGS) peakPct = m.data[0] * 100 / 255;
+      else haltechDecode(m.identifier, m.data, m.data_length_code, nowMs, hd);
+    } }
+  const bool hubOn = hubAlive(hub, millis());
   int e = buttonEvent();
-  if (e == 1) night = !night;
+  if (e == 1 && !hubOn) localNight = !localNight;
+  night = hubOn ? (hub.light & LIGHT_NIGHT) : localNight;
+  { bool trip = hubOn && (hub.mode & MODE_TRIP); uint32_t v = dist.seen ? (trip ? dist.trip01 : dist.odo01) : 1234160;
+    if (!dist.seen) trip = false;
+    if (trip != roTrip || (trip ? v : v / 10) != (roTrip ? roVal : roVal / 10)) {
+      roTrip = trip; roVal = v;
+      drawReadout(faceDay, baseDay, trip, v); drawReadout(faceNight, baseNight, trip, v); roDirty[0] = roDirty[1] = true;
+    } }
   if (e == 2) { mode = (Mode)((mode + 1) % 3); Serial.printf("mode %s\n", mode == DRIVE ? "DRIVE" : mode == SWEEP ? "SWEEP" : "HOLD"); }
   if (e == 3) { sweepIdx = (sweepIdx + 1) % 4; Serial.printf("sweep pass %.2f s\n", sweepPassS[sweepIdx]); }
 
@@ -233,17 +327,36 @@ void loop() {
   uint32_t t1 = micros(); tPace += t1 - t0;
 
   uint32_t now = millis();
-  float rpm = mode == DRIVE ? driveRpm(now) : mode == SWEEP ? sweepRpm(now) : holdRpm;
+  const bool canRpm = hd.lastRpmMs && now - hd.lastRpmMs < RPM_STALE_MS;
+  float rpm = canRpm ? hd.rpm : mode == DRIVE ? driveRpm(now) : mode == SWEEP ? sweepRpm(now) : holdRpm;
+  if (rpm > 8000) rpm = 8000;
   if (mode != HOLD) holdRpm = rpm;
 
   uint16_t *dst = fb[back]; const uint16_t *face = night ? faceNight : faceDay;
   static bool full[2] = {true, true};
   if (night != nightPrev) { full[0] = full[1] = true; nightPrev = night; }
   if (full[back]) { memcpy(dst, face, W * H * 2); full[back] = false; for (int y = 0; y < H; y++) R.dirty[back][y] = {0, 0}; }
-  else { R.restore(dst, face, back); restoreBox(dst, face, FPS_BOX); }
+  else {
+    R.restore(dst, face, back); restoreBox(dst, face, FPS_BOX);
+    if (roDirty[back]) { restoreBox(dst, face, {RO_BOX_X0, RO_BOX_Y0, RO_BOX_X1, RO_BOX_Y1}); roDirty[back] = false; }
+  }
+  // selection cue: restore where it was drawn in this buffer, draw it again on top of everything
+  static uint8_t cueDrawn[2] = {STOP_NONE, STOP_NONE}; static uint8_t cueSeqSeen = 0; static uint32_t cuePhase0 = 0;
+  if (cueDrawn[back] == STOP_TACH) ringSpans(dst, face, RING_RO + 0.5f, RING_RO - CUE_MAX_PX - 1, 0);
+  if (cueDrawn[back] == STOP_ODO) restoreBox(dst, face, {CB_X0, CB_Y0, CB_X1, CB_Y1});
+  cueDrawn[back] = STOP_NONE;
   uint32_t t2 = micros(); tRestore += t2 - t1;
   R.draw(dst, night ? needleNight : needleDay, rpmToAngle(rpm), back);
   drawNum(dst, FPS_BOX.x0 + 2, FPS_BOX.y0, fps, 3, night ? 0xFB20 : 0x8410);
+  if (hubOn && (hub.cue == STOP_TACH || hub.cue == STOP_ODO)) {
+    if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
+    float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
+    int w = (int)lrintf(CUE_MIN_PX + (CUE_MAX_PX - CUE_MIN_PX) * fabsf(1.0f - 2.0f * ph));
+    static const uint8_t RED_DAY[3] = {232, 77, 61}, RED_NIGHT[3] = {240, 5, 50};
+    uint16_t col = c565(night ? RED_NIGHT : RED_DAY);
+    if (hub.cue == STOP_TACH) ringSpans(dst, nullptr, RING_RO, RING_RO - w, col); else odoCue(dst, w, col);
+    cueDrawn[back] = hub.cue;
+  }
   uint32_t t3 = micros(); tNeedle += t3 - t2;
 
   xSemaphoreTake(frameDone, 0);                              // clear a stale signal
@@ -251,17 +364,26 @@ void loop() {
   xSemaphoreTake(frameDone, pdMS_TO_TICKS(50));              // wait until the old buffer is no longer on screen
   back ^= 1;
   tWait += micros() - t3;
+  static float blNow = BACKLIGHT_PCT; static int blSet = -1;
+  float blWant = hubOn ? peakPct * hub.brightness / 255.0f : peakPct;     // hub sends 0 during the shutdown fade
   if (faceFadeStart) {                           // face fade-up after the startup animation (face is already drawn)
     uint32_t el = millis() - faceFadeStart;
-    if (el >= FACE_FADEIN_MS) { Set_Backlight(BACKLIGHT_PCT); faceFadeStart = 0; }
-    else Set_Backlight(BACKLIGHT_PCT * el / FACE_FADEIN_MS);
+    if (el >= FACE_FADEIN_MS) faceFadeStart = 0; else blWant = blWant * el / FACE_FADEIN_MS;
+    blNow = blWant;
+  } else {                                       // slew: full range in FADE_MS
+    float stepPct = 100.0f * (1000.0f / (FPS_LOCK > 0 ? FPS_LOCK : 60)) / FADE_MS;
+    blNow += fmaxf(-stepPct, fminf(stepPct, blWant - blNow));
   }
+  if ((int)blNow != blSet) { blSet = (int)blNow; Set_Backlight(blSet); }
 
   frames++;
   if (now - fpsT >= 1000) {
     uint32_t dt = now - fpsT; fps = frames * 1000 / dt;
     uint32_t pf = panelFrames; int panelHz = (pf - lastPanel) * 1000 / dt; lastPanel = pf;
-    Serial.printf("fps %d  panel Hz %d  rpm %.0f  mode %d  %s\n", fps, panelHz, rpm, mode, night ? "night" : "day");
+    canService(); twai_status_info_t cs; canStatus(cs);
+    Serial.printf("fps %d  panel Hz %d  rpm %.0f (%s)  mode %d  %s  | CAN %s rx %lu txerr %lu rxerr %lu hub %s cue %d\n", fps, panelHz, rpm,
+                  canRpm ? "CAN" : "sim", mode, night ? "night" : "day", canStateName(cs.state), (unsigned long)canStats.rx,
+                  (unsigned long)cs.tx_error_counter, (unsigned long)cs.rx_error_counter, hubOn ? "ok" : "none", hubOn ? (int)hub.cue : -1);
     if (TIMING_PRINTS && frames) Serial.printf("  per frame (ms): pace %.1f  restore %.1f  needle %.1f  wait-for-panel %.1f\n",
         tPace / 1000.0f / frames, tRestore / 1000.0f / frames, tNeedle / 1000.0f / frames, tWait / 1000.0f / frames);
     frames = 0; fpsT = now; tRestore = tNeedle = tWait = tPace = 0;

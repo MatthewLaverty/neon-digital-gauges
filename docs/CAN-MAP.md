@@ -23,7 +23,10 @@ Byte positions for 0x3E0, 0x361, 0x368, 0x372 and both 0x3E4 flags were re-check
 
 Trip Meter 1 and the 0x370 speed scaling are confirmed in the [Haltech ECU Broadcast CAN Protocol v2.0](https://support.haltech.com/portal/en/kb/articles/haltech-can-ecu-broadcast-protocol) (big-endian; Nexus firmware 1.25 or later for full support). That document does not say whether Trip Meter 1 survives an ECU power cycle or when it resets, so the hub treats it as a counter that can restart at any time (see PLAN, odometer logic).
 
-## Custom hub frames (proposed; confirm no ID collision on your bus)
+## Custom hub frames (confirm no ID collision on your bus)
+Implemented 2026-11-29 in `firmware/hub/hub_main`, `firmware/knob/knob_main`, `firmware/tach-demo/tach_demo` and `firmware/five-inch/five_inch`; shared definitions in `firmware/gauge/cluster_frames.h`.
+
+Node pins: hub GPIO4 TX / GPIO5 RX; knob IO38 TX / IO39 RX (I2C connector); tach GPIO43 TX / GPIO44 RX (UART header); 5" GPIO15 TX / GPIO16 RX (onboard transceiver).
 Transmitted by the hub only. Supersedes the earlier 0x6A0 layout (speed from VSS), since speed now comes from 0x370.
 
 0x6A0, 10 Hz: distances for the tach readout.
@@ -35,18 +38,18 @@ Transmitted by the hub only. Supersedes the earlier 0x6A0 layout (speed from VSS
 0x6A2, on event (PROPOSED, 2026-10-17): knob selector intents, transmitted by the knob only. The hub applies them exactly like keypad presses and answers with 0x6A1.
 | Byte | Field | Scaling |
 |---|---|---|
-| 0 | Event | 1 = tap, 2 = hold (2 s) |
-| 1 | Stop | 0 temp, 1 fuel, 2 tach, 3 ODO/TRIP, 4 speedo |
+| 0 | Event | 1 = tap, 2 = hold (2 s), 3 = select: the knob landed on this stop (turn or wake), the hub starts the cue (2026-11-29) |
+| 1 | Stop | 0 temp, 1 fuel, 2 tach, 3 ODO/TRIP, 4 speedo (fixed IDs; the turn order is `select_order`) |
 | 2 | Sequence | increments per event, so the hub ignores duplicates |
 
 0x6A1, 10 Hz and on change: gauge states. The speedo data face takes its four values straight from the Haltech frames above (owner, 2026-10-17); the hub only sends which face is shown and the order.
 | Byte | Field | Scaling |
 |---|---|---|
-| 0 | Mode bits | bit0 temp = oil, bit1 fuel = ethanol, bit2 tach = boost, bit3 speedo alternate face, bit4 readout shows TRIP (else ODO) |
+| 0 | Mode bits | bit0 temp = oil, bit1 fuel = ethanol, bit2 tach = boost, bit3 speedo alternate face, bit4 readout shows TRIP (else ODO), bit5 CAN check view (2026-11-29): the 5" shows the CAN monitor and the knob its CAN face; the tach readout stays on ODO. Tapping the ODO/TRIP stop cycles ODO -> TRIP -> CAN check -> ODO. Never saved |
 | 1 | Brightness | 0-255 |
 | 2 | Lighting / power | bit0 park lamps on (night palette, `firmware/hub/park_lamp.h`); bit1 shutdown: fade to black (2026-10-22); bit2 startup art go (2026-10-22) |
 | 3 | Speedo data face order | 0-3 = index of the value on top in the cycle Air, Oil, Speed, Volts; the rest follow in cycle order |
-| 4 | Selection cue (PROPOSED 2026-10-22) | stop index in `select_order` being cued, 0xFF = none (`docs/BEHAVIOR.md` section 1) |
+| 4 | Selection cue | stop ID being cued (same IDs as 0x6A2 byte 1), 0xFF = none (`docs/BEHAVIOR.md` section 1) |
 | 5 | Cue sequence | increments on every cue change, so screens restart the pulse together |
 
 0x6A4, at boot and 1 Hz (PROPOSED, 2026-10-22): display settings from `config/cluster-config.md`. Screens keep the last values in their own flash, so they are right at the next power-up even before the hub speaks.

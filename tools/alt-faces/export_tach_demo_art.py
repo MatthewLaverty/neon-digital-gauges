@@ -21,9 +21,9 @@ def rle(v):
         out+= [j-i, int(v[i])]; i=j
     return out
 face=np.asarray(Image.open('art/faces/tach_480.png').convert('RGB')).astype(float)
-day=seg7.draw_field(face.copy(),'odo',123416)
+day=face.copy()                                                   # readout is drawn live by the firmware (2026-11-29)
 nf=npv.night_face(face.astype(np.uint8)); hm=npv.halo(nf.shape,F['pivot_px'],F['hub_radius_mm']*F['px_per_mm'])
-nf=nf*(1-hm[...,None])+npv.C[npv.H['color']]*hm[...,None]; night=seg7.draw_field(nf,'odo',123416)
+nf=nf*(1-hm[...,None])+npv.C[npv.H['color']]*hm[...,None]; night=nf
 OPENING_R_MM, OUTER_MARGIN_MM, SCREEN_PX_PER_MM = 34.31, 0.1, 480 / 70.13
 yy, xx = np.mgrid[:480, :480]; RR = np.hypot(xx + .5 - F['pivot_px'][0], yy + .5 - F['pivot_px'][1])
 lit_r = RR[face.max(-1) > 60].max()                               # outermost printed pixel, px
@@ -54,5 +54,28 @@ hub=np.clip(grow_rgba(hub0,(0,0))[0],0,255).astype(np.uint8)
 L+= [f'#define HUB_W {hub.shape[1]}',f'#define HUB_H {hub.shape[0]}',
      f'static const uint16_t hub_rgb[{hub.shape[0]*hub.shape[1]}] = {{'+','.join(map(str,rgb565(hub[...,:3]).ravel()))+'};',
      f'static const uint8_t hub_a[{hub.shape[0]*hub.shape[1]}] = {{'+','.join(map(str,hub[...,3].ravel()))+'};']
+# ---- live ODO/TRIP readout (seg7 style, tools/odo/seg7.py) at display scale: one mask per digit, legends, field box
+cx, cy = F['pivot_px']; FX = cx + K * (seg7.FIELD['xc'] - cx); FY = cy + K * (seg7.FIELD['yc'] - cy); FH = int(round(seg7.FIELD['h'] * K))
+G = seg7.GEOM; L += [f'#define RO_XC {FX:.1f}f', f'#define RO_YC {FY:.1f}f', f'#define RO_H {FH}', f'#define RO_PITCH {G["pitch"]*FH:.3f}f',
+     f'#define RO_CELL_W {G["w"]*FH:.3f}f', f'#define RO_DP {G["dp"]*FH:.2f}f', 'static const uint8_t RO_RGB[3] = {%d,%d,%d};' % tuple(seg7.ODO_RGB),
+     'static const uint8_t RO_LEGEND_RGB[3] = {%d,%d,%d};' % tuple(int(c) for c in seg7.LEGEND['rgb'])]
+dw = 0
+for ch in '0123456789':
+    m = (seg7.render_text(ch, FH) * 255).astype(np.uint8); dw = m.shape[1]
+    L.append(f'static const uint8_t ro_digit_{ch}[{m.size}] = {{' + ','.join(map(str, m.ravel())) + '};')
+L += [f'#define RO_DIGIT_W {dw}', 'static const uint8_t *const RO_DIGITS[10] = {' + ','.join(f'ro_digit_{c}' for c in '0123456789') + '};']
+cap = int(round(seg7.LEGEND['cap_px'] * K)); gap = int(round(seg7.LEGEND['gap_px'] * K)); top = FY - FH / 2
+for nm, wd in (('odo', 'ODO'), ('trip', 'TRIP')):
+    m = (seg7.render_legend(wd, cap) * 255).astype(np.uint8)
+    L += [f'#define LEG_{nm.upper()}_W {m.shape[1]}', f'#define LEG_{nm.upper()}_H {m.shape[0]}',
+          f'static const uint8_t leg_{nm}[{m.size}] = {{' + ','.join(map(str, m.ravel())) + '};']
+    lh = m.shape[0]
+L += [f'#define LEG_GAP {gap}']
+wmax = ((seg7.FIELD['cells'] - 1) * G['pitch'] + G['w']) * FH + 4
+bx0, bx1 = int(FX - wmax / 2) - 2, int(np.ceil(FX + wmax / 2)) + 2
+by0, by1 = int(top - gap - lh) - 2, int(np.ceil(FY + FH / 2)) + 2
+L += [f'#define RO_BOX_X0 {bx0}', f'#define RO_BOX_Y0 {by0}', f'#define RO_BOX_X1 {bx1}', f'#define RO_BOX_Y1 {by1}',
+      f'#define OPENING_R_PX {OPENING_R_MM * SCREEN_PX_PER_MM:.1f}f']
+print('readout box', bx0, by0, bx1, by1, 'digit h', FH)
 open('firmware/tach-demo/tach_demo/tach_art.h','w').write('\n'.join(L)+'\n')
 Image.fromarray(np.clip(night,0,255).astype(np.uint8)).save('/tmp/tach_night_base.png'); print('ok')

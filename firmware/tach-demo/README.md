@@ -1,6 +1,6 @@
 # Tach demo: how to load it over USB
 
-This runs on the Waveshare ESP32-S3-LCD-2.8C by itself: no hub, no CAN. It shows the real tach face with a moving needle and a frames-per-second (FPS) counter so you can see the refresh rate.
+This runs on the Waveshare ESP32-S3-LCD-2.8C. Since 2026-11-29 it is also the cluster tach: on the CAN bus (CAN board #2 on GPIO43/44), it takes rpm from the Haltech and night, brightness, the selection cue and the ODO/TRIP readout from the hub. See `firmware/CLUSTER-FIRMWARE.md`. With no CAN, it behaves as before: a moving needle, plus a frames-per-second (FPS) counter so you can see the refresh rate. The BOOT click toggles day/night only while no hub is heard.
 
 ## 1. Software
 
