@@ -129,12 +129,15 @@ void slide(LGFX_Sprite *from, LGFX_Sprite *to, int dx, int dy) {
 // ---- encoder (Elecrow's quadrature table: 4 quarter-steps per detent)
 DRAM_ATTR static const int8_t QT[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
 // Read in an interrupt so detents aren't lost while a face slide animation blocks the loop.
-static volatile uint8_t encLast = 0; static volatile int8_t encQ = 0; static volatile int encSteps = 0;
+// A step counts only when the contacts come back to the detent rest state, so contact bounce can't drift the count
+// between detents (the plain 4-quarter-step count did: lost and extra steps, 2026-11-29).
+static volatile uint8_t encLast = 0, encRest = 3; static volatile int8_t encQ = 0; static volatile int encSteps = 0;
 static void IRAM_ATTR encISR() {
   uint8_t s = (gpio_get_level((gpio_num_t)PIN_ENC_A) << 1) | gpio_get_level((gpio_num_t)PIN_ENC_B);
   encQ += QT[(encLast << 2) | s]; encLast = s;
-  if (encQ >= 4) { encQ = 0; encSteps++; } else if (encQ <= -4) { encQ = 0; encSteps--; }
+  if (s == encRest) { if (encQ >= 2) encSteps++; else if (encQ <= -2) encSteps--; encQ = 0; }
 }
+static void encFlush() { noInterrupts(); encSteps = 0; interrupts(); }
 int readEncoder() {                                  // one detent per call; extra detents wait for the next loop
   int r = 0; noInterrupts();
   if (encSteps > 0) { encSteps--; r = 1; } else if (encSteps < 0) { encSteps++; r = -1; }
@@ -171,6 +174,7 @@ bool wakeGate(uint32_t now) {
   for (int i = 0; i < N_ORDER; i++) if (SELECT_ORDER[i] == WAKE_STOP) idx = i;
   show(face(stopAt(idx))); backlight(targetBrightness());   // draw first, then light: no flash of the old gauge
   sendEvent(EV_SELECT, stopAt(idx));                         // the cluster screens box the temp gauge
+  encFlush();                                                // the rest of a wake turn doesn't move off temp
   return false;
 }
 
@@ -191,7 +195,7 @@ void setup() {
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
   load(tripZero);
   bool ok = canBegin(CAN_TX_PIN, CAN_RX_PIN);
-  encLast = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
+  encLast = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B); encRest = encLast;   // the knob sits on a detent at boot
   attachInterrupt(PIN_ENC_A, encISR, CHANGE); attachInterrupt(PIN_ENC_B, encISR, CHANGE);
   drawCanFace();
   show(face(stopAt(idx))); backlight(targetBrightness());
@@ -239,7 +243,10 @@ void loop() {
   if (want != blNow) { blNow = want; backlight(want); }
 
   // ---- turn
+  // ignore the encoder while the button is down and 150 ms after release: pressing the shaft can rock it a detent
+  static uint32_t relAt = 0;
   int step = readEncoder();
+  if (pressed || now - relAt < 150) { if (step) encFlush(); step = 0; }
   if (step) {
     if (REVERSE_ROTATION) step = -step;
     if (wakeGate(now)) {
@@ -264,7 +271,7 @@ void loop() {
     }
   }
   if (!down && pressed) {
-    pressed = false; delay(20);
+    pressed = false; relAt = millis(); delay(20);
     if (pressActs && !holdDone && now - pressAt >= 30) {
       uint8_t st = stopAt(idx); LGFX_Sprite *from = face(st);
       bool wasAlt = altOf(st);
