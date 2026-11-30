@@ -142,6 +142,7 @@ void setup() {
 }
 
 void loop() {
+  canPoll();
   const uint32_t now = millis();
   twai_message_t m;
   while (canRead(m)) {

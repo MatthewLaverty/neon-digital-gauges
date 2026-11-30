@@ -48,9 +48,12 @@ static inline void canService() {
   if (!canUp) return;
   twai_status_info_t s;
   if (twai_get_status_info(&s) != ESP_OK) return;
-  if (s.state == TWAI_STATE_BUS_OFF) { twai_initiate_recovery(); canStats.recoveries++; }
-  else if (s.state == TWAI_STATE_STOPPED) twai_start();
+  if (s.state == TWAI_STATE_BUS_OFF) { twai_initiate_recovery(); canStats.recoveries++; Serial.printf("CAN bus-off (%lu so far): recovering\n", (unsigned long)canStats.recoveries); }
+  else if (s.state == TWAI_STATE_STOPPED) { twai_start(); Serial.println("CAN back on the bus"); }
 }
+// Call every loop: checks for bus-off every 20 ms, so a node is back on the bus within a few tens of ms instead of
+// up to 2 s (the 1 s check plus restart was as long as the 2 s hub-heard timeout, 2026-11-29).
+static inline void canPoll() { static uint32_t t = 0; uint32_t n = millis(); if (n - t >= 20) { t = n; canService(); } }
 
 static inline void canStatus(twai_status_info_t &s) { if (canUp) twai_get_status_info(&s); else memset(&s, 0, sizeof s); }
 static inline const char *canStateName(int st) {

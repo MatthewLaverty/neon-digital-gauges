@@ -269,6 +269,7 @@ void setup() {
 }
 
 void loop() {
+  canPoll();
   static uint32_t nextUs = 0;
   const uint32_t period = 1000000UL / FPS_LOCK; uint32_t t0 = micros();
   if ((int32_t)(t0 - nextUs) < 0) delayMicroseconds(nextUs - t0);
@@ -327,7 +328,7 @@ void loop() {
   }
 
   // values -> angles (demo sweep when the Haltech is silent)
-  const bool tempAlt = hubOn && (hub.mode & MODE_TEMP_OIL), fuelAlt = hubOn && (hub.mode & MODE_FUEL_ETH);
+  const bool tempAlt = hub.seen && (hub.mode & MODE_TEMP_OIL), fuelAlt = hub.seen && (hub.mode & MODE_FUEL_ETH);   // held through dropouts
   float aT, aF; const bool demo = !hd.lastTempMs || now - hd.lastTempMs > DATA_STALE_MS;
   if (demo) { float ph = 0.5f - 0.5f * cosf(now / 4000.0f); aT = TEMP_ANGLE_C + ph * (TEMP_ANGLE_H - TEMP_ANGLE_C); aF = FUEL_ANGLE_E + ph * (FUEL_ANGLE_F - FUEL_ANGLE_E); }
   else {

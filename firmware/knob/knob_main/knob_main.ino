@@ -204,6 +204,7 @@ void setup() {
 
 uint32_t pressAt = 0; bool pressed = false, holdDone = false, pressActs = true;
 void loop() {
+  canPoll();
   const uint32_t now = millis();
   // ---- CAN in
   twai_message_t m; bool redraw = false;
@@ -215,7 +216,7 @@ void loop() {
     else if (m.identifier == ID_DIST && m.data_length_code == 8) decodeDist(m.data, now, dist);
   }
   // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
-  if (alive()) localNight = hub.light & LIGHT_NIGHT;
+  if (alive()) { localNight = hub.light & LIGHT_NIGHT; if (millis() - ownEventMs > 400) localMode = hub.mode; }   // and its faces
   if (alive() != prevAlive) Serial.printf("knob: hub %s\n", alive() ? "heard again" : "LOST (no 0x6A1 for 2 s) -> local day");
   if (alive() && prevAlive && night() != prevNight) Serial.printf("knob: hub says %s\n", night() ? "night" : "day");
   if (mode() != prevMode || night() != prevNight || alive() != prevAlive || (dist.trip01 == 0) != (prevTrip == 0)) redraw = true;

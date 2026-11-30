@@ -300,6 +300,7 @@ void setup() {
 }
 
 void loop() {
+  canPoll();
   static uint32_t frames = 0, fpsT = 0, nextUs = 0, lastPanel = 0; static int fps = 0; static float holdRpm = 3000;
   static uint32_t tRestore = 0, tNeedle = 0, tWait = 0, tPace = 0;
   // ---- CAN in
@@ -318,14 +319,14 @@ void loop() {
   // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
   if (hubOn) localNight = hub.light & LIGHT_NIGHT;
   night = hubOn ? (hub.light & LIGHT_NIGHT) : localNight;
-  { bool trip = hubOn && (hub.mode & MODE_TRIP); uint32_t v = dist.seen ? (trip ? dist.trip01 : dist.odo01) : 1234160;
+  { bool trip = hub.seen && (hub.mode & MODE_TRIP); uint32_t v = dist.seen ? (trip ? dist.trip01 : dist.odo01) : 1234160;
     if (!dist.seen) trip = false;
     if (trip != roTrip || (trip ? v : v / 10) != (roTrip ? roVal : roVal / 10)) {
       roTrip = trip; roVal = v;
       drawReadout(faceDay, baseDay, trip, v); drawReadout(faceNight, baseNight, trip, v); roDirty[0] = roDirty[1] = true;
     } }
   static bool fullReq = false;
-  { const bool boost = hubOn && (hub.mode & MODE_TACH_BOOST);          // knob tap on the tach stop
+  { const bool boost = hub.seen && (hub.mode & MODE_TACH_BOOST);   // last hub state, held through dropouts          // knob tap on the tach stop
     if (boost != boostShown) {
       boostShown = boost;
       if (boost) { decodeRLE(face_boost_day_rle, sizeof(face_boost_day_rle) / 2, baseDay); decodeRLE(face_boost_night_rle, sizeof(face_boost_night_rle) / 2, baseNight); }
