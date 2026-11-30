@@ -211,6 +211,8 @@ void loop() {
     if (m.identifier == ID_STATE) decodeState(m.data, now, hub);
     else if (m.identifier == ID_DIST && m.data_length_code == 8) decodeDist(m.data, now, dist);
   }
+  // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
+  if (alive()) localNight = hub.light & LIGHT_NIGHT;
   if (alive() != prevAlive) Serial.printf("knob: hub %s\n", alive() ? "heard again" : "LOST (no 0x6A1 for 2 s) -> local day");
   if (alive() && prevAlive && night() != prevNight) Serial.printf("knob: hub says %s\n", night() ? "night" : "day");
   if (mode() != prevMode || night() != prevNight || alive() != prevAlive || (dist.trip01 == 0) != (prevTrip == 0)) redraw = true;

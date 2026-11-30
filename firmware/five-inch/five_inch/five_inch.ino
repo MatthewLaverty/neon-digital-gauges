@@ -285,6 +285,8 @@ void loop() {
     else haltechDecode(m.identifier, m.data, m.data_length_code, now, hd);
   }
   const bool hubOn = hubAlive(hub, now);
+  // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
+  if (hubOn) localNight = hub.light & LIGHT_NIGHT;
   static int8_t hubWas = -1;
   if (hubOn != hubWas) { if (hubWas >= 0) Serial.printf("5in: hub %s\n", hubOn ? "heard again" : "LOST (no 0x6A1 for 2 s) -> local day"); hubWas = hubOn; }
 

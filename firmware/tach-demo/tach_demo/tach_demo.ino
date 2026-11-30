@@ -315,6 +315,8 @@ void loop() {
   const bool hubOn = hubAlive(hub, millis());
   int e = buttonEvent();
   if (e == 1 && !hubOn) localNight = !localNight;
+  // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
+  if (hubOn) localNight = hub.light & LIGHT_NIGHT;
   night = hubOn ? (hub.light & LIGHT_NIGHT) : localNight;
   { bool trip = hubOn && (hub.mode & MODE_TRIP); uint32_t v = dist.seen ? (trip ? dist.trip01 : dist.odo01) : 1234160;
     if (!dist.seen) trip = false;
