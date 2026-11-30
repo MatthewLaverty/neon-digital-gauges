@@ -17,12 +17,8 @@
 #define CAN_TX_PIN 38
 #define CAN_RX_PIN 39
 #define REVERSE_ROTATION false        // set true if turning clockwise moves the wrong way
-#define SLEEP_MS 15000                // knob_sleep_no_use_ms / knob_sleep_after_use_ms
-#define CUE_IDLE_MS 5000              // must match the hub
-#define CUE_AFTER_ACTION_MS 2000
-#define WAKE_ONLY_FROM_SLEEP 1        // 1: only the first input after the knob screen sleeps is swallowed as a wake.
-                                      // 0: also after every cue timeout (2-5 s); felt like lag on the bench (2026-11-29)
-#define CUE_RESUME_MS 10000           // cue_resume_window_ms
+#define SLEEP_MS CUE_TIMEOUT_MS       // knob sleep = red-box timeout (cluster_frames.h), restarted by every input
+#define WAKE_STOP STOP_TEMP           // after sleep the knob wakes on the temp gauge, showing its active face
 #define PEAK_BRIGHTNESS 255           // knob_peak_brightness
 static const uint8_t SELECT_ORDER[] = {STOP_TEMP, STOP_FUEL, STOP_SPEEDO, STOP_TACH, STOP_ODO};
 // -------------------------------------------
@@ -66,7 +62,7 @@ static ClusterState hub; static ClusterDist dist;
 static bool localNight = false; static uint8_t localMode = 0; static bool localTripReset = false;
 static int idx = 0;                                  // position in SELECT_ORDER
 static uint8_t seq = 0; static uint32_t ownEventMs = 0;
-static uint32_t lastInputMs = 0, cueEndMs = 0; static bool asleep = false;
+static uint32_t lastInputMs = 0; static bool asleep = false;
 static uint32_t rxWindow = 0, rxRate = 0;            // frames per second the knob hears
 
 static uint8_t stopAt(int i) { return SELECT_ORDER[(i + N_ORDER) % N_ORDER]; }
@@ -167,17 +163,14 @@ uint8_t targetBrightness() {
   return (uint8_t)(b * PEAK_BRIGHTNESS / 255);
 }
 
-// returns true if this input should act; false = it only woke the knob / re-showed the cue
+// returns true if this input should act; false = it only woke the knob (first input after sleep is swallowed)
 bool wakeGate(uint32_t now) {
-  bool cueActive = WAKE_ONLY_FROM_SLEEP ? !asleep : now < cueEndMs;
   lastInputMs = now;
-  if (asleep) { asleep = false; backlight(targetBrightness()); }
-  if (cueActive) return true;
-  if (now - cueEndMs > CUE_RESUME_MS && idx != 0) {         // too long since the cue ended: back to the first stop
-    int old = idx; idx = 0; slide(face(stopAt(old)), face(stopAt(idx)), 1, 0);
-  }
-  show(face(stopAt(idx)));
-  sendEvent(EV_SELECT, stopAt(idx)); cueEndMs = now + CUE_IDLE_MS;
+  if (!asleep) return true;
+  asleep = false;
+  for (int i = 0; i < N_ORDER; i++) if (SELECT_ORDER[i] == WAKE_STOP) idx = i;
+  show(face(stopAt(idx))); backlight(targetBrightness());   // draw first, then light: no flash of the old gauge
+  sendEvent(EV_SELECT, stopAt(idx));                         // the cluster screens box the temp gauge
   return false;
 }
 
@@ -218,6 +211,8 @@ void loop() {
     if (m.identifier == ID_STATE) decodeState(m.data, now, hub);
     else if (m.identifier == ID_DIST && m.data_length_code == 8) decodeDist(m.data, now, dist);
   }
+  if (alive() != prevAlive) Serial.printf("knob: hub %s\n", alive() ? "heard again" : "LOST (no 0x6A1 for 2 s) -> local day");
+  if (alive() && prevAlive && night() != prevNight) Serial.printf("knob: hub says %s\n", night() ? "night" : "day");
   if (mode() != prevMode || night() != prevNight || alive() != prevAlive || (dist.trip01 == 0) != (prevTrip == 0)) redraw = true;
 
   static uint32_t tSec = 0;
@@ -248,7 +243,7 @@ void loop() {
     if (wakeGate(now)) {
       int nxt = (idx + step + N_ORDER) % N_ORDER;
       if (stopAt(nxt) == STOP_ODO && canCheck()) drawCanFace();
-      sendEvent(EV_SELECT, stopAt(nxt)); cueEndMs = millis() + CUE_IDLE_MS;   // send first: the screens cue during the slide
+      sendEvent(EV_SELECT, stopAt(nxt)); lastInputMs = millis();   // send first: the screens cue during the slide
       slide(face(stopAt(idx)), face(stopAt(nxt)), -step, 0);
       idx = nxt;
     }
@@ -263,7 +258,7 @@ void loop() {
     if (hasHoldAction(st)) {
       gfx.invertDisplay(true); delay(500); gfx.invertDisplay(false);    // LovyanGFX XORs with invert = true
       sendEvent(EV_HOLD, st); if (!alive()) applyLocal(EV_HOLD, st);
-      cueEndMs = millis() + CUE_AFTER_ACTION_MS; redraw = true;
+      lastInputMs = millis(); redraw = true;
     }
   }
   if (!down && pressed) {
@@ -275,7 +270,6 @@ void loop() {
       sendEvent(EV_TAP, st); lastInputMs = millis();
       if (st == STOP_ODO && canCheck()) drawCanFace();
       slide(from, face(st), 0, (st == STOP_ODO ? true : !wasAlt) ? -1 : 1);
-      cueEndMs = millis() + CUE_AFTER_ACTION_MS;
     }
     redraw = false;
   }

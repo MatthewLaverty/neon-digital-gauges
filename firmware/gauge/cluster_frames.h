@@ -26,6 +26,9 @@ enum KnobEvent : uint8_t { EV_TAP = 1, EV_HOLD = 2, EV_SELECT = 3 };   // SELECT
 #define LIGHT_SHUTDOWN  0x02
 #define LIGHT_START     0x04
 
+// One timeout for the red selection box (hub) and the knob screen sleep, restarted by every knob input (2026-11-29).
+#define CUE_TIMEOUT_MS 15000
+
 struct ClusterState {               // decoded 0x6A1
   uint8_t mode = 0, brightness = 255, light = 0, dataOrder = 0, cue = STOP_NONE, cueSeq = 0;
   uint32_t lastMs = 0; bool seen = false;

@@ -28,8 +28,6 @@
 #define HOLD_PIN 21
 #define USE_IGNITION_SENSE 0        // 0 on the bench (GPIO7 unwired = always on). 1 in the car with the power latch.
 #define ODO_SEED_MILES 123416       // first boot only (no saved odometer yet)
-#define CUE_IDLE_MS 5000            // cue_idle_timeout_ms
-#define CUE_AFTER_ACTION_MS 2000    // cue_after_action_ms
 #define SHUTDOWN_HOLD_MS 1500       // shutdown_hold_ms
 #define SAVE_DELAY_MS 2000
 #define TRIP_MAX_STEP_M 1000        // a Trip Meter 1 jump bigger than this (or negative) = ECU reset: re-seed, don't count
@@ -81,7 +79,7 @@ static void cue(uint8_t st, uint32_t ms) { if (cueStop != st) cueSeq++; cueStop 
 static void applyKnob(uint8_t ev, uint8_t st) {
   if (st >= STOP_COUNT) return;
   knobEvents++; lastKnobMs = millis();
-  if (ev == EV_SELECT) { cue(st, CUE_IDLE_MS); if (st != lastStop) { lastStop = st; markDirty(); } return; }
+  if (ev == EV_SELECT) { cue(st, CUE_TIMEOUT_MS); if (st != lastStop) { lastStop = st; markDirty(); } return; }
   int g = gaugeOfStop(st);
   bool locked = ALERT_LOCK_KEYPAD && g >= 0 && ao.flashing[g];
   if (ev == EV_TAP && !locked) {
@@ -93,7 +91,7 @@ static void applyKnob(uint8_t ev, uint8_t st) {
     if (st == STOP_ODO && readout == 1) { tripM = 0; markDirty(); Serial.println("trip reset"); }
     if (st == STOP_SPEEDO && userAlt[3]) { dataOrder = (dataOrder + 1) & 3; markDirty(); }
   }
-  lastStop = st; cue(st, CUE_AFTER_ACTION_MS);
+  lastStop = st; cue(st, CUE_TIMEOUT_MS);
   Serial.printf("knob %s stop %d -> readout %d alt %d%d%d%d\n", ev == EV_TAP ? "tap" : "hold", st, readout,
                 userAlt[0], userAlt[1], userAlt[2], userAlt[3]);
 }
@@ -165,7 +163,9 @@ void loop() {
   static uint32_t lastIn = 0;
   if (now - lastIn >= 20) {
     lastIn = now;
-    if (lamp.update(digitalRead(PARK_LAMP_PIN) == LOW, now)) nightOverride = false;
+    if (lamp.update(digitalRead(PARK_LAMP_PIN) == LOW, now)) {
+      nightOverride = false; Serial.printf("park-lamp input (GPIO%d) -> %s\n", PARK_LAMP_PIN, lamp.night ? "night" : "day");
+    }
     float v = (now - hd.lastVoltsMs < 2000) ? hd.volts : 13.8f;
     brightness = dim.update(analogReadMilliVolts(DIM_PIN), v, nightOverride ? nightOv : lamp.night);
   }

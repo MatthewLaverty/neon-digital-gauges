@@ -24,9 +24,8 @@ Units: ms = milliseconds, px = pixels on a 480 px face (scaled to each panel), b
 | cue_width_min_px | 4 | Pulsing border, narrowest |
 | cue_pulse_ms | 1000 | One 8 -> 4 -> 8 cycle (owner: configurable, 1 s default) |
 | cue_color | redline | redline = the active palette's redline tick colour (day 232,77,61; night 240,5,50). Or an R,G,B triple |
-| cue_idle_timeout_ms | 5000 | No action after a selection: cue stops |
-| cue_after_action_ms | 2000 | After a tap or hold commits: cue stops this long after |
-| cue_resume_window_ms | 10000 | Knob use within this long of the cue ending resumes on that gauge; later starts at the first stop in select_order |
+| cue_timeout_ms | 15000 | One timeout for the red box and the knob screen sleep (CUE_TIMEOUT_MS). Every knob input restarts it; the box and the knob go dark together (2026-11-29) |
+| knob_wake_stop | temp | After the knob sleeps, the first input wakes it on the temp gauge (its active face, coolant or oil) and boxes it; that input does nothing else |
 | cue_odo_corner_radius_px | 8 | Rounded rectangle around the ODO/TRIP readout and its legend |
 | cue_odo_padding_px | 6 | Gap between the readout and the rectangle |
 
@@ -35,8 +34,8 @@ Units: ms = milliseconds, px = pixels on a 480 px face (scaled to each panel), b
 | Key | Value | Notes |
 |---|---|---|
 | knob_startup_art | true | Knob mirrors the startup art at key-on |
-| knob_sleep_no_use_ms | 15000 | After key-on: screen off if nothing is touched in this long |
-| knob_sleep_after_use_ms | 15000 | Screen off this long after the last turn, tap or hold |
+| knob_sleep_no_use_ms | = cue_timeout_ms | After key-on: screen off if nothing is touched in this long |
+| knob_sleep_after_use_ms | = cue_timeout_ms | Screen off this long after the last turn, tap or hold |
 | knob_peak_brightness | 255 | |
 
 ## Screen brightness (per physical screen)
