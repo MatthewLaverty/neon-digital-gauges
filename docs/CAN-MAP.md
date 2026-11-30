@@ -74,3 +74,9 @@ Still to place (needs a second frame or byte reuse): center_gauge (speedo/tach),
 | 2 | Lamps | bit0 low fuel (pump + arrow yellow), bit1 check engine (engine icon yellow) |
 | 3 | Rule bits | bit i = rule i in ALERT_RULES tripped (diagnostics) |
 | 4 | Sequence | increments per frame |
+
+## Boost (tach sub-dial)
+- 0x360 bytes 2-3: MAP, kPa absolute x10 (Haltech Broadcast Protocol V2).
+- 0x372 bytes 6-7: baro, kPa x10, accepted 60-110 kPa only; default 101.3. Source is third-party tables (ftyracing, krispygauge), not yet confirmed in Haltech's PDF.
+- Boost MPa = (MAP - baro) / 1000. Without fresh 0x360 the tach runs a demo boost value.
+- Frame rate: every round gauge (tach, 5", speedo) uses FPS_LOCK 30.

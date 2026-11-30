@@ -101,6 +101,10 @@ template <typename T> T *toInternal(const T *src, size_t n) {
 }
 static nr::Art needleDay, needleNight, hubArt;
 static nr::Renderer<480, 480, 2> R;
+static nr::Renderer<480, 480, 2> RB;      // boost needle (drawn under the tach needle; the tach hub covers its pivot)
+static nr::Art bneedleDay, bneedleNight;
+static bool boostShown = false;
+float boostToAngle(float mpa) { if (mpa < BOOST_MPA_MIN) mpa = BOOST_MPA_MIN; if (mpa > BOOST_MPA_MAX) mpa = BOOST_MPA_MAX; return BOOST_A0 + (mpa - BOOST_MPA_MIN) * BOOST_DEG_PER_MPA; }
 
 // ---- simulated rpm
 float driveRpm(uint32_t ms) {
@@ -284,6 +288,10 @@ void setup() {
   needleNight = {toInternal(needle_night_rgb, NN), toInternal(needle_night_a, NN), NEEDLE_W, NEEDLE_H, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y};
   hubArt = {toInternal(hub_rgb, HN), toInternal(hub_a, HN), HUB_W, HUB_H, 0, 0};
   R.begin(FACE_PIVOT_X, FACE_PIVOT_Y, &hubArt);
+  const size_t BN = BNEEDLE_W * BNEEDLE_H;
+  bneedleDay = {toInternal(bneedle_day_rgb, BN), toInternal(bneedle_day_a, BN), BNEEDLE_W, BNEEDLE_H, BNEEDLE_PIVOT_X, BNEEDLE_PIVOT_Y};
+  bneedleNight = {toInternal(bneedle_night_rgb, BN), toInternal(bneedle_night_a, BN), BNEEDLE_W, BNEEDLE_H, BNEEDLE_PIVOT_X, BNEEDLE_PIVOT_Y};
+  RB.begin(FACE_PIVOT_X, FACE_PIVOT_Y, nullptr);
   Serial.printf("tach ready: fb %p %p\n", f0, f1);
 #if STARTUP_GIF
   playStartup();                                // power-on only; loop() then fades the face up
@@ -314,6 +322,16 @@ void loop() {
       roTrip = trip; roVal = v;
       drawReadout(faceDay, baseDay, trip, v); drawReadout(faceNight, baseNight, trip, v); roDirty[0] = roDirty[1] = true;
     } }
+  static bool fullReq = false;
+  { const bool boost = hubOn && (hub.mode & MODE_TACH_BOOST);          // knob tap on the tach stop
+    if (boost != boostShown) {
+      boostShown = boost;
+      if (boost) { decodeRLE(face_boost_day_rle, sizeof(face_boost_day_rle) / 2, baseDay); decodeRLE(face_boost_night_rle, sizeof(face_boost_night_rle) / 2, baseNight); }
+      else       { decodeRLE(face_day_rle, sizeof(face_day_rle) / 2, baseDay); decodeRLE(face_night_rle, sizeof(face_night_rle) / 2, baseNight); }
+      memcpy(faceDay, baseDay, W * H * 2); memcpy(faceNight, baseNight, W * H * 2);
+      drawReadout(faceDay, baseDay, roTrip, roVal); drawReadout(faceNight, baseNight, roTrip, roVal);
+      fullReq = true;
+    } }
   if (e == 2) { mode = (Mode)((mode + 1) % 3); Serial.printf("mode %s\n", mode == DRIVE ? "DRIVE" : mode == SWEEP ? "SWEEP" : "HOLD"); }
   if (e == 3) { sweepIdx = (sweepIdx + 1) % 4; Serial.printf("sweep pass %.2f s\n", sweepPassS[sweepIdx]); }
 
@@ -334,10 +352,10 @@ void loop() {
 
   uint16_t *dst = fb[back]; const uint16_t *face = night ? faceNight : faceDay;
   static bool full[2] = {true, true};
-  if (night != nightPrev) { full[0] = full[1] = true; nightPrev = night; }
-  if (full[back]) { memcpy(dst, face, W * H * 2); full[back] = false; for (int y = 0; y < H; y++) R.dirty[back][y] = {0, 0}; }
+  if (night != nightPrev || fullReq) { full[0] = full[1] = true; nightPrev = night; fullReq = false; }
+  if (full[back]) { memcpy(dst, face, W * H * 2); full[back] = false; for (int y = 0; y < H; y++) { R.dirty[back][y] = {0, 0}; RB.dirty[back][y] = {0, 0}; } }
   else {
-    R.restore(dst, face, back); restoreBox(dst, face, FPS_BOX);
+    RB.restore(dst, face, back); R.restore(dst, face, back); restoreBox(dst, face, FPS_BOX);
     if (roDirty[back]) { restoreBox(dst, face, {RO_BOX_X0, RO_BOX_Y0, RO_BOX_X1, RO_BOX_Y1}); roDirty[back] = false; }
   }
   // selection cue: restore where it was drawn in this buffer, draw it again on top of everything
@@ -346,6 +364,11 @@ void loop() {
   if (cueDrawn[back] == STOP_ODO) restoreBox(dst, face, {CB_X0, CB_Y0, CB_X1, CB_Y1});
   cueDrawn[back] = STOP_NONE;
   uint32_t t2 = micros(); tRestore += t2 - t1;
+  if (boostShown) {                                                   // MAP (0x360, kPa abs) minus baro; demo follows rpm
+    float mpa = canRpm ? (hd.mapKpa - hd.baroKpa) / 1000.0f : -0.065f + (rpm - 850.0f) / 7150.0f * 0.20f;
+    static float sB = BOOST_MPA_MIN; sB += (mpa - sB) * 0.35f;
+    RB.draw(dst, night ? bneedleNight : bneedleDay, boostToAngle(sB), back);
+  }
   R.draw(dst, night ? needleNight : needleDay, rpmToAngle(rpm), back);
   drawNum(dst, FPS_BOX.x0 + 2, FPS_BOX.y0, fps, 3, night ? 0xFB20 : 0x8410);
   if (hubOn && (hub.cue == STOP_TACH || hub.cue == STOP_ODO)) {
