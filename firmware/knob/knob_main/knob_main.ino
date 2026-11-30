@@ -146,7 +146,8 @@ int readEncoder() {                                  // one detent per call; ext
 
 void sendEvent(uint8_t ev, uint8_t st) {
   uint8_t d[8] = {ev, st, ++seq, 0, 0, 0, 0, 0};
-  canSend(ID_KNOB, d); ownEventMs = millis();
+  canSend(ID_KNOB, d);
+  if (ev != EV_SELECT) ownEventMs = millis();   // only a tap or hold changes faces; a turn keeps showing the hub's state
 }
 static void applyLocal(uint8_t ev, uint8_t st) {     // what the hub would do; used while no hub is heard
   if (ev == EV_TAP) {
@@ -217,7 +218,8 @@ void loop() {
   }
   // hub lost: keep its last palette, not day (bus errors flipped screens white, 2026-11-29)
   if (alive()) { localNight = hub.light & LIGHT_NIGHT; if (millis() - ownEventMs > 400) localMode = hub.mode; }   // and its faces
-  if (alive() != prevAlive) Serial.printf("knob: hub %s\n", alive() ? "heard again" : "LOST (no 0x6A1 for 2 s) -> local day");
+  static bool aliveLogged = false;   // the 2 s timeout expires between loops, so compare against the last logged state
+  if (alive() != aliveLogged) { aliveLogged = alive(); Serial.printf("knob: hub %s\n", alive() ? "heard again" : "LOST (no 0x6A1 for 2 s) -> holding last state"); }
   if (alive() && prevAlive && night() != prevNight) Serial.printf("knob: hub says %s\n", night() ? "night" : "day");
   if (mode() != prevMode || night() != prevNight || alive() != prevAlive || (dist.trip01 == 0) != (prevTrip == 0)) redraw = true;
 
