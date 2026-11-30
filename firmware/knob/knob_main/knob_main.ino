@@ -20,6 +20,8 @@
 #define SLEEP_MS 15000                // knob_sleep_no_use_ms / knob_sleep_after_use_ms
 #define CUE_IDLE_MS 5000              // must match the hub
 #define CUE_AFTER_ACTION_MS 2000
+#define WAKE_ONLY_FROM_SLEEP 1        // 1: only the first input after the knob screen sleeps is swallowed as a wake.
+                                      // 0: also after every cue timeout (2-5 s); felt like lag on the bench (2026-11-29)
 #define CUE_RESUME_MS 10000           // cue_resume_window_ms
 #define PEAK_BRIGHTNESS 255           // knob_peak_brightness
 static const uint8_t SELECT_ORDER[] = {STOP_TEMP, STOP_FUEL, STOP_SPEEDO, STOP_TACH, STOP_ODO};
@@ -129,14 +131,18 @@ void slide(LGFX_Sprite *from, LGFX_Sprite *to, int dx, int dy) {
 }
 
 // ---- encoder (Elecrow's quadrature table: 4 quarter-steps per detent)
-const int8_t QT[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
-uint8_t encLast = 0; int8_t encQ = 0;
-int readEncoder() {
-  uint8_t s = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
+DRAM_ATTR static const int8_t QT[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
+// Read in an interrupt so detents aren't lost while a face slide animation blocks the loop.
+static volatile uint8_t encLast = 0; static volatile int8_t encQ = 0; static volatile int encSteps = 0;
+static void IRAM_ATTR encISR() {
+  uint8_t s = (gpio_get_level((gpio_num_t)PIN_ENC_A) << 1) | gpio_get_level((gpio_num_t)PIN_ENC_B);
   encQ += QT[(encLast << 2) | s]; encLast = s;
-  if (encQ >= 4) { encQ = 0; return 1; }
-  if (encQ <= -4) { encQ = 0; return -1; }
-  return 0;
+  if (encQ >= 4) { encQ = 0; encSteps++; } else if (encQ <= -4) { encQ = 0; encSteps--; }
+}
+int readEncoder() {                                  // one detent per call; extra detents wait for the next loop
+  int r = 0; noInterrupts();
+  if (encSteps > 0) { encSteps--; r = 1; } else if (encSteps < 0) { encSteps++; r = -1; }
+  interrupts(); return r;
 }
 
 void sendEvent(uint8_t ev, uint8_t st) {
@@ -163,7 +169,7 @@ uint8_t targetBrightness() {
 
 // returns true if this input should act; false = it only woke the knob / re-showed the cue
 bool wakeGate(uint32_t now) {
-  bool cueActive = now < cueEndMs;
+  bool cueActive = WAKE_ONLY_FROM_SLEEP ? !asleep : now < cueEndMs;
   lastInputMs = now;
   if (asleep) { asleep = false; backlight(targetBrightness()); }
   if (cueActive) return true;
@@ -193,6 +199,7 @@ void setup() {
   load(tripZero);
   bool ok = canBegin(CAN_TX_PIN, CAN_RX_PIN);
   encLast = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
+  attachInterrupt(PIN_ENC_A, encISR, CHANGE); attachInterrupt(PIN_ENC_B, encISR, CHANGE);
   drawCanFace();
   show(face(stopAt(idx))); backlight(targetBrightness());
   lastInputMs = millis();
@@ -241,8 +248,9 @@ void loop() {
     if (wakeGate(now)) {
       int nxt = (idx + step + N_ORDER) % N_ORDER;
       if (stopAt(nxt) == STOP_ODO && canCheck()) drawCanFace();
+      sendEvent(EV_SELECT, stopAt(nxt)); cueEndMs = millis() + CUE_IDLE_MS;   // send first: the screens cue during the slide
       slide(face(stopAt(idx)), face(stopAt(nxt)), -step, 0);
-      idx = nxt; sendEvent(EV_SELECT, stopAt(idx)); cueEndMs = millis() + CUE_IDLE_MS;
+      idx = nxt;
     }
     redraw = false;
   }

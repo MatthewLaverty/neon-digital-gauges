@@ -22,6 +22,7 @@ Settings named in `code` live in `config/cluster-config.md`. All items are owner
 - **CAN:** the hub drives the cue. 0x6A1 byte 4 = cued stop (0xFF = none), byte 5 = cue phase sequence.
 
 - **CAN check (2026-11-29):** the ODO/TRIP stop has a third tap position after ODO and TRIP. It sets 0x6A1 byte 0 bit 5. The 5" switches to a live CAN monitor (every ID heard, its rate, age and data, plus the controller error counters, and whether the Haltech, hub and knob are heard). The knob shows its own CAN face (bus state, frames per second, hub heard, error counters). Tap again to go back to ODO. Not saved, so a restart always comes back on ODO. On the bench, holding a finger on the 5" for 2 s does the same without the knob. The 5" BOOT button can't be used for this because GPIO0 is an LCD data line on that board, and RESET only restarts the board.
+- **Wake gate (changed 2026-11-29):** only the first input after the knob screen has gone to sleep (15 s) is swallowed as a wake. Swallowing the first input after every cue timeout (2-5 s) felt like lag on the bench. `WAKE_ONLY_FROM_SLEEP 0` in `knob_main.ino` restores the old rule.
 - **Hold on ODO/TRIP:** resets the trip only while TRIP is shown (the demo reset it from ODO too).
 
 ## 2. State persists across restarts
