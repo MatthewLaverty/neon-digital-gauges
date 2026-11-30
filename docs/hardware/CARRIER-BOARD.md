@@ -17,7 +17,7 @@ Status: requirements only. Nothing here has been built or tested yet. The perfbo
 | 5 V buck | Pololu D36V28F5 footprint (5 V, 3.2 A, 6–50 V input, reverse protection to −40 V, per [Pololu](https://www.pololu.com/product/3782)) | A module, not a discrete buck, for rev A |
 | Car inputs | park-lamp and RUN/START sense (opto + 2.2k/10k), dimmer divider + RC filter (47k/10k/1 µF), buzzer driver | Values copied from the breadboard. A dummy load for the dimmer only if the car measurement says it's needed. |
 | Hub MCU | ESP32-S3 (socketed DevKitC or a module footprint) | Choose before layout. A DevKitC socket is easier to repair. |
-| Hub CAN | SN65HVD230 transceiver + 120 Ω termination (jumper) | The other boards keep their own transceiver boards next to each screen |
+| Hub CAN | SN65HVD230 transceiver + 120 Ω termination (jumper) | The tach, knob and speedo each use an Adafruit CAN Pal (TJA1051T/3, 3.3 V, termination switch) next to the screen; the 5" uses its onboard transceiver. Owner ordered 5 (2026-11-29): 4 in use on the bench, 1 spare. Harness wires end in crimped ferrules in the CAN Pal screw terminal (owner confirmed this is within the no-hand-modded-cables rule). The Waveshare SN65HVD230 boards (fixed 120 Ω) become bench spares |
 | USB service hub | 7-port hub IC, upstream access-port connector, one downstream port per board | Section 4 |
 | Ground | single-point star at the carrier, one chassis ground lead | |
 
