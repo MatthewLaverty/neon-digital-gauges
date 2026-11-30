@@ -113,6 +113,7 @@ LGFX_Sprite *face(uint8_t st) {
 void show(LGFX_Sprite *s) { s->pushSprite(0, 0); }
 
 // slide: dx/dy = direction the old image leaves (-1/+1)
+void encPoll();
 void slide(LGFX_Sprite *from, LGFX_Sprite *to, int dx, int dy) {
   const int STEPS = 10;
   for (int i = 1; i <= STEPS; i++) {
@@ -121,27 +122,26 @@ void slide(LGFX_Sprite *from, LGFX_Sprite *to, int dx, int dy) {
     canvas.fillScreen(TFT_BLACK);
     from->pushSprite(&canvas, dx * o, dy * o);
     to->pushSprite(&canvas, dx * o - dx * W, dy * o - dy * W);
-    canvas.pushSprite(0, 0);
+    canvas.pushSprite(0, 0); encPoll();
   }
   show(to);
 }
 
 // ---- encoder (Elecrow's quadrature table: 4 quarter-steps per detent)
-DRAM_ATTR static const int8_t QT[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
-// Read in an interrupt so detents aren't lost while a face slide animation blocks the loop.
-// A step counts only when the contacts come back to the detent rest state, so contact bounce can't drift the count
-// between detents (the plain 4-quarter-step count did: lost and extra steps, 2026-11-29).
-static volatile uint8_t encLast = 0, encRest = 3; static volatile int8_t encQ = 0; static volatile int encSteps = 0;
-static void IRAM_ATTR encISR() {
-  uint8_t s = (gpio_get_level((gpio_num_t)PIN_ENC_A) << 1) | gpio_get_level((gpio_num_t)PIN_ENC_B);
+static const int8_t QT[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
+// Polled, as in the demo that worked on the bench. The interrupt version (a09e38f, 91be4ba) counted contact bounce:
+// lost and extra steps (2026-11-29). slide() also polls between frames so a turn during the animation isn't lost.
+static uint8_t encLast = 0; static int8_t encQ = 0; static int encSteps = 0;
+void encPoll() {
+  uint8_t s = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
   encQ += QT[(encLast << 2) | s]; encLast = s;
-  if (s == encRest) { if (encQ >= 2) encSteps++; else if (encQ <= -2) encSteps--; encQ = 0; }
+  if (encQ >= 4) { encQ = 0; encSteps++; } else if (encQ <= -4) { encQ = 0; encSteps--; }
 }
-static void encFlush() { noInterrupts(); encSteps = 0; interrupts(); }
+static void encFlush() { encSteps = 0; }
 int readEncoder() {                                  // one detent per call; extra detents wait for the next loop
-  int r = 0; noInterrupts();
+  encPoll(); int r = 0;
   if (encSteps > 0) { encSteps--; r = 1; } else if (encSteps < 0) { encSteps++; r = -1; }
-  interrupts(); return r;
+  return r;
 }
 
 void sendEvent(uint8_t ev, uint8_t st) {
@@ -195,8 +195,7 @@ void setup() {
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
   load(tripZero);
   bool ok = canBegin(CAN_TX_PIN, CAN_RX_PIN);
-  encLast = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B); encRest = encLast;   // the knob sits on a detent at boot
-  attachInterrupt(PIN_ENC_A, encISR, CHANGE); attachInterrupt(PIN_ENC_B, encISR, CHANGE);
+  encLast = (digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B);
   drawCanFace();
   show(face(stopAt(idx))); backlight(targetBrightness());
   lastInputMs = millis();
