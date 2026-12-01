@@ -61,3 +61,12 @@ No supplies, no module power, hub wires unplugged. Pull out the PARK and IGN sta
 - **Flash first:** flash each board with only its USB cable connected and nothing wired to it.
 - **Charger run:** wire the hub to the breadboard, power it from a phone charger and repeat the Step 2 table. Stage 2: the module's top jumper is OFF and the hub's 3V3 feeds the top + rail.
 - **Then the Mac:** connect through a USB isolator (ADuM4160-based; it supports 12 Mbps full speed). For the ESP32-S3, CANable and knob, its full-speed limit is fine. Without one, the Mac's ground is tied to the 12 V supply's ground through every USB cable.
+
+## Open follow-up: RH-02 PLUS takes the bus down (2026-11-30)
+- **Seen:** with the RH-02 PLUS (USB-CAN adapter, CANable 2.0 clone, slcan) plugged into the Mac and powered, with no software opening it, the CAN check screen shows nothing from it, but the whole bench falls over: bus errors, hub drops, knob unresponsive. With it unpowered, the knob is responsive and the hub doesn't drop (bus errors still climb slowly). Termination verified correct by the owner.
+- **Expected:** slcan firmware stays off the bus until a host opens the port, so a powered, idle adapter should be invisible.
+- **Suspects, not yet tested:**
+  1. Ground: the RH-02 PLUS is listed as not isolated (https://www.netcult.ch/elmue/CANable%20Firmware%20Update/). Plugged into the Mac, it ties Mac ground to bus GND and bypasses the USB isolator. Test: plug it in through the isolator, or use a battery-powered laptop.
+  2. Firmware: it may ship with firmware or a saved setting that opens the bus at power-up at another bit rate, or in CAN FD (ESP32 TWAI can't read FD frames). Test: open it with `python3 -m can.viewer -i slcan -c /dev/tty.usbmodemXXXX -b 1000000` and see whether the errors stop once it's set to 1 Mbps classic.
+- **Remaining slow error climb without it:** likely the old (resistor-removed) SN65HVD230 board, now on the knob. Re-check after the CAN Pals replace the Waveshare boards.
+- **Close when:** adapter powered and open at 1 Mbps with hub txerr/rxerr near 0, 5" REC 0, no hub drops; then run tools/bench/fake_haltech.py.
