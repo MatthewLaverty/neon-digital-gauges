@@ -1,4 +1,5 @@
-// Neon tach for the Waveshare ESP32-S3-LCD-2.8C (480x480 round, ST7701 RGB panel).
+// Neon tach for a round Waveshare board: ESP32-S3-Touch-LCD-2.8C (480x480, bench-proven) or ESP32-P4 ...-4C (720x720,
+// not yet run on hardware; for the tach moved to the speedo opening). Tools > Board picks the build (round_board.h).
 // On the cluster CAN bus (2026-11-29): needle from Haltech 0x360, night / brightness / shutdown fade / selection cue
 // from the hub's 0x6A1, live ODO or TRIP readout from 0x6A0. CAN board #2: GPIO43 (UART TXD) -> CTX, GPIO44 (RXD) -> CRX.
 // Without CAN it falls back to the original demo: if no 0x360 arrives for 1 s the needle runs the simulation below,
@@ -14,10 +15,13 @@
 // art in internal RAM), frames synced to the panel, frame-rate lock (default 30). Settings are just below.
 #include <Arduino.h>
 #include <math.h>
-#include "Display_ST7701.h"
-#include "TCA9554PWR.h"
-#include "I2C_Driver.h"
-#include "tach_art.h"
+#define PCLK_HZ 16700000      // 2.8C panel clock, see settings below
+#include "round_board.h"      // copy of firmware/gauge/round_board.h (tools/sync_shared.sh)
+#if BOARD_W == 480
+#include "tach_art_480.h"     // tools/alt-faces/export_round_art.py tach 2.8c
+#else
+#include "tach_art_720.h"     // tools/alt-faces/export_round_art.py tach 4c
+#endif
 #include "needle_render.h"   // copy of firmware/gauge/needle_render.h (tools/sync_shared.sh)
 #include <AnimatedGIF.h>      // Library Manager: "AnimatedGIF" by Larry Bank
 #include "startup_gif.h"      // owner-supplied startup animation (firmware/tach-demo/startup.gif)
@@ -41,14 +45,19 @@ struct Box { int x0, y0, x1, y1; };      // x1/y1 exclusive
 // Backlight 0-100 (Waveshare scale: 100 = fully on, as in Waveshare's own demo; 80 was about 78 % duty).
 #define BACKLIGHT_PCT 100
 // Panel pixel clock. Waveshare ships 30 MHz (about 108 Hz refresh), which spends most of the PSRAM bandwidth and CPU
-// feeding the screen. 16.7 MHz gives about 60 Hz. The Serial Monitor prints the measured refresh ("panel Hz").
-#define PCLK_HZ 16700000
+// feeding the screen. 16.7 MHz gives about 60 Hz (PCLK_HZ, set above the board include). The Serial Monitor prints the
+// measured refresh ("panel Hz"). The 4C DSI panel clock is P4_DPI_MHZ in round_board.h.
 // Frame-rate lock: 30 (default), 60, or 0 = unlocked (as fast as it can draw, still synced to the panel).
 #define FPS_LOCK 30
 // Print time per step (restore / needle / wait) once a second: 1 = on.
 #define TIMING_PRINTS 1
-#define CAN_TX_PIN 43
+#if BOARD_W == 480
+#define CAN_TX_PIN 43                   // 2.8C UART header TX/RX
 #define CAN_RX_PIN 44
+#else
+#define CAN_TX_PIN 4                    // 4C 40-pin header J8 pin 26 (GPIO4) / pin 28 (GPIO5): CAN Pal TX / RX
+#define CAN_RX_PIN 5
+#endif
 #define RPM_STALE_MS 1000               // no 0x360 this long: back to the simulated needle
 #define FADE_MS 1000                    // shutdown_fade_ms; also the slew for brightness changes
 #define CUE_MAX_PX 8                    // cue_width_max_px
@@ -58,15 +67,18 @@ struct Box { int x0, y0, x1, y1; };      // x1/y1 exclusive
 #define CUE_ODO_R 8                     // cue_odo_corner_radius_px
 // -------------------------------------------
 
-static const int W = 480, H = 480, BTN_BOOT = 0;
+#if CONFIG_IDF_TARGET_ESP32S3
+#define BTN_BOOT 0                      // BOOT button
+#else
+#define BTN_BOOT 35                     // 4C BOOT key (Waveshare ESP32-P4-WIFI6-Touch-LCD-XC schematic)
+#endif
+static const int W = BOARD_W, H = BOARD_H;
 static uint16_t *faceDay, *faceNight;     // working faces in PSRAM (base + live readout)
 static uint16_t *baseDay, *baseNight;     // decoded art, never drawn on
-static uint16_t *fb[2];                   // the panel's two frame buffers
+#define fb board::fb                      // the panel's two frame buffers
 static int back = 1;
 static uint32_t faceFadeStart = 0;          // millis() when the face fade-up began; 0 = done
 static AnimatedGIF gif;
-static SemaphoreHandle_t frameDone;       // given by the driver when a frame buffer is no longer being read
-static volatile uint32_t panelFrames = 0;
 static bool night = false, nightPrev = true;
 enum Mode { DRIVE, SWEEP, HOLD };
 static Mode mode = DRIVE;
@@ -88,7 +100,8 @@ void drawNum(uint16_t *dst, int x, int y, int v, int s, uint16_t col) {
       for (int yy = 0; yy < s; yy++) for (int xx = 0; xx < s; xx++) dst[(y + r * s + yy) * W + x + k * 4 * s + c * s + xx] = col;
   }
 }
-static const Box FPS_BOX = {222, 446, 258, 461};
+static const int FPS_S = W >= 720 ? 4 : 3;                                    // digit scale
+static const Box FPS_BOX = {W / 2 - 6 * FPS_S, H - 34 * W / 480, W / 2 + 6 * FPS_S, H - 34 * W / 480 + 5 * FPS_S};
 void restoreBox(uint16_t *dst, const uint16_t *face, Box b) {
   for (int y = b.y0; y < b.y1; y++) memcpy(dst + y * W + b.x0, face + y * W + b.x0, (b.x1 - b.x0) * 2);
 }
@@ -100,8 +113,8 @@ template <typename T> T *toInternal(const T *src, size_t n) {
   memcpy(d, src, n * sizeof(T)); return d;
 }
 static nr::Art needleDay, needleNight, hubArt;
-static nr::Renderer<480, 480, 2> R;
-static nr::Renderer<480, 480, 2> RB;      // boost needle (drawn under the tach needle; the tach hub covers its pivot)
+static nr::Renderer<BOARD_W, BOARD_H, 2> R;
+static nr::Renderer<BOARD_W, BOARD_H, 2> RB;      // boost needle (drawn under the tach needle; the tach hub covers its pivot)
 static nr::Art bneedleDay, bneedleNight;
 static bool boostShown = false;
 float boostToAngle(float mpa) { if (mpa < BOOST_MPA_MIN) mpa = BOOST_MPA_MIN; if (mpa > BOOST_MPA_MAX) mpa = BOOST_MPA_MAX; return BOOST_A0 + (mpa - BOOST_MPA_MIN) * BOOST_DEG_PER_MPA; }
@@ -157,9 +170,9 @@ static const int CB_X0 = RO_BOX_X0 - CUE_ODO_PAD - CUE_MAX_PX, CB_Y0 = RO_BOX_Y0
 static const int CB_X1 = RO_BOX_X1 + CUE_ODO_PAD + CUE_MAX_PX, CB_Y1 = RO_BOX_Y1 + CUE_ODO_PAD + CUE_MAX_PX;
 static void ringSpans(uint16_t *dst, const uint16_t *face, float ro, float ri, uint16_t col) {   // face != null: restore
   for (int y = 0; y < H; y++) {
-    float dy = y + 0.5f - 240.0f; if (fabsf(dy) >= ro) continue;
+    float dy = y + 0.5f - H / 2.0f; if (fabsf(dy) >= ro) continue;
     int xo = (int)(sqrtf(ro * ro - dy * dy)), xi = fabsf(dy) < ri ? (int)(sqrtf(ri * ri - dy * dy)) : 0;
-    int a0 = 240 - xo, a1 = 240 - xi, b0 = 240 + xi, b1 = 240 + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
+    int a0 = W / 2 - xo, a1 = W / 2 - xi, b0 = W / 2 + xi, b1 = W / 2 + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
     uint16_t *r = dst + y * W;
     if (face) { memcpy(r + a0, face + y * W + a0, (a1 - a0) * 2); memcpy(r + b0, face + y * W + b0, (b1 - b0) * 2); }
     else { for (int x = a0; x < a1; x++) r[x] = col; for (int x = b0; x < b1; x++) r[x] = col; }
@@ -190,24 +203,14 @@ int buttonEvent() {   // 0 none, 1 click, 2 double, 3 long
   return 0;
 }
 
-static bool IRAM_ATTR onFrameDone(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t *, void *) {
-  BaseType_t woken = pdFALSE; panelFrames++;
-  xSemaphoreGiveFromISR(frameDone, &woken); return woken == pdTRUE;
-}
-
-static void present(uint16_t *dst) {          // show a full frame buffer and wait until the other one is free
-  xSemaphoreTake(frameDone, 0);
-  esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, W, H, dst);
-  xSemaphoreTake(frameDone, pdMS_TO_TICKS(50));
-  back ^= 1;
-}
+static void present(uint16_t *dst) { board::present(dst); }   // show a frame buffer, wait until the other is free
 
 static void startupBacklight(uint32_t el, uint32_t fadeAt) {   // fadeAt = 0 until the last frame has been shown
   static int last = -1; int pct;
   if (fadeAt && el >= fadeAt) pct = el >= fadeAt + STARTUP_FADEOUT_MS ? 0 : BACKLIGHT_PCT - BACKLIGHT_PCT * (el - fadeAt) / STARTUP_FADEOUT_MS;
   else if (el < STARTUP_FADEIN_MS) pct = BACKLIGHT_PCT * el / STARTUP_FADEIN_MS;
   else pct = BACKLIGHT_PCT;
-  if (pct != last) { Set_Backlight(pct); last = pct; }
+  if (pct != last) { board::backlight(pct); last = pct; }
 }
 
 static void playStartup() {
@@ -249,7 +252,7 @@ static void playStartup() {
   while ((int32_t)(millis() - due) < 0) { startupBacklight(millis() - t0, 0); delay(1); }
   const uint32_t fadeAt = millis() - t0;
   while (millis() - t0 < fadeAt + STARTUP_FADEOUT_MS) { startupBacklight(millis() - t0, fadeAt); delay(1); }
-  Set_Backlight(0);
+  board::backlight(0);
   gif.close(); heap_caps_free(buf);
   Serial.printf("startup gif: %d frames in %lu ms\n", frames, (unsigned long)(millis() - t0));
 }
@@ -257,16 +260,9 @@ static void playStartup() {
 void setup() {
   Serial.begin(115200);
   pinMode(BTN_BOOT, INPUT_PULLUP);
-  I2C_Init();
-  // The TCA9554 expander powers up with every output latch HIGH (TI datasheet: Output Port default 1111 1111), and
-  // EXIO8 drives the board's onboard buzzer. Set the latch with the buzzer off BEFORE making the pins outputs, so it
-  // never sounds. (Waveshare's own demo turns EXIO8 off in setup; the first version of this sketch missed it.)
-  Set_EXIOS(0x7F);                            // writes the output latch: EXIO8 (bit 7) low = buzzer off; EXIO1-7 keep their high default
-  TCA9554PWR_Init(0x00);                      // all EXIO pins outputs
-  Set_EXIO(EXIO_PIN8, Low);                   // and once more, explicitly
-  Backlight_Init(); Set_Backlight(STARTUP_GIF ? 0 : BACKLIGHT_PCT);   // dark until the startup sequence fades in
-  LCD_Init();
-  if (!psramFound()) { Serial.println("PSRAM MISSING: set Tools > PSRAM > OPI PSRAM"); }
+  board::begin(STARTUP_GIF ? 0 : BACKLIGHT_PCT);   // panel, two frame buffers, backlight (dark until the startup fades in)
+  Serial.printf("board %s\n", BOARD_NAME);
+  if (!psramFound()) { Serial.println("PSRAM MISSING: set Tools > PSRAM (OPI PSRAM on the S3, Enabled on the P4)"); }
   faceDay = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
   faceNight = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
   baseDay = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM);
@@ -276,13 +272,6 @@ void setup() {
   memcpy(faceDay, baseDay, W * H * 2); memcpy(faceNight, baseNight, W * H * 2);
   drawReadout(faceDay, baseDay, false, 1234160); drawReadout(faceNight, baseNight, false, 1234160);
   Serial.printf("CAN %s (TX %d, RX %d)\n", canBegin(CAN_TX_PIN, CAN_RX_PIN) ? "up" : "FAILED", CAN_TX_PIN, CAN_RX_PIN);
-  void *f0 = nullptr, *f1 = nullptr;
-  esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 2, &f0, &f1); fb[0] = (uint16_t *)f0; fb[1] = (uint16_t *)f1;
-  esp_lcd_rgb_panel_set_pclk(panel_handle, PCLK_HZ);
-  frameDone = xSemaphoreCreateBinary();
-  esp_lcd_rgb_panel_event_callbacks_t cbs = {};
-  cbs.on_frame_buf_complete = onFrameDone;
-  esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &cbs, nullptr);
   const size_t NN = NEEDLE_W * NEEDLE_H, HN = HUB_W * HUB_H;
   needleDay = {toInternal(needle_day_rgb, NN), toInternal(needle_day_a, NN), NEEDLE_W, NEEDLE_H, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y};
   needleNight = {toInternal(needle_night_rgb, NN), toInternal(needle_night_a, NN), NEEDLE_W, NEEDLE_H, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y};
@@ -292,7 +281,7 @@ void setup() {
   bneedleDay = {toInternal(bneedle_day_rgb, BN), toInternal(bneedle_day_a, BN), BNEEDLE_W, BNEEDLE_H, BNEEDLE_PIVOT_X, BNEEDLE_PIVOT_Y};
   bneedleNight = {toInternal(bneedle_night_rgb, BN), toInternal(bneedle_night_a, BN), BNEEDLE_W, BNEEDLE_H, BNEEDLE_PIVOT_X, BNEEDLE_PIVOT_Y};
   RB.begin(FACE_PIVOT_X, FACE_PIVOT_Y, nullptr);
-  Serial.printf("tach ready: fb %p %p\n", f0, f1);
+  Serial.printf("tach ready: fb %p %p\n", fb[0], fb[1]);
 #if STARTUP_GIF
   playStartup();                                // power-on only; loop() then fades the face up
   faceFadeStart = millis(); if (!faceFadeStart) faceFadeStart = 1;
@@ -373,7 +362,7 @@ void loop() {
     RB.draw(dst, night ? bneedleNight : bneedleDay, boostToAngle(sB), back);
   }
   R.draw(dst, night ? needleNight : needleDay, rpmToAngle(rpm), back);
-  drawNum(dst, FPS_BOX.x0 + 2, FPS_BOX.y0, fps, 3, night ? 0xFB20 : 0x8410);
+  drawNum(dst, FPS_BOX.x0 + 2, FPS_BOX.y0, fps, FPS_S, night ? 0xFB20 : 0x8410);
   if (hubOn && (hub.cue == STOP_TACH || hub.cue == STOP_ODO)) {
     if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
     float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
@@ -385,9 +374,7 @@ void loop() {
   }
   uint32_t t3 = micros(); tNeedle += t3 - t2;
 
-  xSemaphoreTake(frameDone, 0);                              // clear a stale signal
-  esp_lcd_panel_draw_bitmap(panel_handle, 0, 0, W, H, dst);  // dst is a frame buffer: the panel switches to it
-  xSemaphoreTake(frameDone, pdMS_TO_TICKS(50));              // wait until the old buffer is no longer on screen
+  board::present(dst);                                       // the panel switches to dst; waits until the old buffer is free
   back ^= 1;
   tWait += micros() - t3;
   static float blNow = BACKLIGHT_PCT; static int blSet = -1;
@@ -400,12 +387,12 @@ void loop() {
     float stepPct = 100.0f * (1000.0f / (FPS_LOCK > 0 ? FPS_LOCK : 60)) / FADE_MS;
     blNow += fmaxf(-stepPct, fminf(stepPct, blWant - blNow));
   }
-  if ((int)blNow != blSet) { blSet = (int)blNow; Set_Backlight(blSet); }
+  if ((int)blNow != blSet) { blSet = (int)blNow; board::backlight(blSet); }
 
   frames++;
   if (now - fpsT >= 1000) {
     uint32_t dt = now - fpsT; fps = frames * 1000 / dt;
-    uint32_t pf = panelFrames; int panelHz = (pf - lastPanel) * 1000 / dt; lastPanel = pf;
+    uint32_t pf = board::panelFrames; int panelHz = (pf - lastPanel) * 1000 / dt; lastPanel = pf;
     canService(); twai_status_info_t cs; canStatus(cs);
     Serial.printf("fps %d  panel Hz %d  rpm %.0f (%s)  mode %d  %s  | CAN %s rx %lu txerr %lu rxerr %lu hub %s cue %d\n", fps, panelHz, rpm,
                   canRpm ? "CAN" : "sim", mode, night ? "night" : "day", canStateName(cs.state), (unsigned long)canStats.rx,

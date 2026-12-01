@@ -1,3 +1,5 @@
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3   // Waveshare ESP32-S3 2.8C only (2026-11-30); the P4 build uses round_board.h
 #include "I2C_Driver.h"                    
 
 void I2C_Init(void) {
@@ -32,3 +34,4 @@ bool I2C_Write(uint8_t Driver_addr, uint8_t Reg_addr, const uint8_t *Reg_data, u
   }
   return 0;
 }
+#endif

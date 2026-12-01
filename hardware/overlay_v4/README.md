@@ -27,7 +27,7 @@ This replaces the stock-geometry overlay in `hardware/overlay/`, which is kept f
 - **Tach:** no frame cut needed with the measured board.
 
 ## Art scale (owner 2026-10-26: maximize display size, not clearance to the bezel)
-- **Tach:** the outermost printed pixel sits 0.1 mm inside the r34.31 opening, which is 0.877 of stock. Applied in `tools/alt-faces/export_tach_demo_art.py` and `firmware/tach-demo/tach_demo/tach_art.h`. The earlier art actually displayed at about 0.81 of stock: 86.2 mm of face across 480 px on a 70.13 mm screen, not the 0.887 the plan stated.
+- **Tach:** the outermost printed pixel sits 0.1 mm inside the r34.31 opening, which is 0.877 of stock. Applied in `tools/alt-faces/export_round_art.py` (`tach 2.8c`) and `firmware/tach-demo/tach_demo/tach_art_480.h`. The same rule gives 1.28 of stock for the tach on a 4" in the speedo opening and 1.00 for the speedo. The earlier art actually displayed at about 0.81 of stock: 86.2 mm of face across 480 px on a 70.13 mm screen, not the 0.887 the plan stated.
 - **Speedo:** assumed to follow the same rule when its 4C art is exported (to be confirmed).
 
 ## Before printing

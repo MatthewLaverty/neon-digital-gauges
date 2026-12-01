@@ -12,7 +12,9 @@ sync() {   # sync <src dir> <dst dir> <files...>
 }
 [ "$1" = "--check" ] && CHECK=1
 G=firmware/gauge
-sync $G firmware/tach-demo/tach_demo needle_render.h can_bus.h cluster_frames.h haltech_can.h
+sync $G firmware/tach-demo/tach_demo needle_render.h can_bus.h cluster_frames.h haltech_can.h round_board.h jd9365_4in_init.h
+sync $G firmware/speedo/speedo_main needle_render.h can_bus.h cluster_frames.h haltech_can.h round_board.h jd9365_4in_init.h
+sync firmware/tach-demo/tach_demo firmware/speedo/speedo_main Display_ST7701.h Display_ST7701.cpp TCA9554PWR.h TCA9554PWR.cpp I2C_Driver.h I2C_Driver.cpp
 sync $G firmware/five-inch/five_inch needle_render.h can_bus.h cluster_frames.h haltech_can.h
 sync $G firmware/knob/knob_main can_bus.h cluster_frames.h
 sync $G firmware/hub/hub_main can_bus.h cluster_frames.h haltech_can.h

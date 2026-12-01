@@ -1,3 +1,5 @@
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3   // Waveshare ESP32-S3 2.8C only (2026-11-30); the P4 build uses round_board.h
 #include "Display_ST7701.h"  
       
 spi_device_handle_t SPI_handle = NULL;     
@@ -423,3 +425,5 @@ void Set_Backlight(uint8_t Light)
   }
 }
 
+
+#endif

@@ -28,9 +28,15 @@ ITEMS = [  # name, title, Haltech source, display conversion, format, widest str
   dict(key='oil',  title='Oil:',   can='0x361 bytes 2-3 Oil Pressure, kPa = x/10 - 101.3', show='psi = kPa x 0.145038, floor 0', fmt='{:.0f}', widest='000'),
   dict(key='speed',title='Speed:', can='0x370 bytes 0-1 Vehicle Speed, km/h = x/10', show='mph = km/h x 0.621371', fmt='{:.0f}', widest='000'),
   dict(key='volts',title='Volts:', can='0x372 bytes 0-1 Battery Voltage, V = x/10', show='V', fmt='{:.1f}', widest='00.0')]
+def configure(w, yb):
+    """Re-target the layout to a w px round window cut flat at y = yb (yb = w: full circle). Margins, padding,
+    separator and night ring scale with w/800. Used by tools/alt-faces/export_round_art.py (2026-11-30)."""
+    global W, YB, MARGIN, PAD, SEP, RING, TITLE_X, VALUE_XC, L, _fc
+    k = w / 800; W, YB = w, yb; MARGIN, PAD = round(14 * k), round(10 * k); SEP, RING = max(2, round(4 * k)), max(2, round(4 * k))
+    TITLE_X, VALUE_XC = 0.25 * W, (0.25 * W + W) / 2; L = None; _fc = {}
 def bands():
     t=round(TOP_FRAC*YB); r=(YB-t)/3; return [(0,t)]+[(t+i*r,t+(i+1)*r) for i in range(3)]
-def xl(y): y=np.asarray(y,float); return 400-np.sqrt(np.maximum(0,400.0**2-(y-400)**2))
+def xl(y): y=np.asarray(y,float); c=W/2; return c-np.sqrt(np.maximum(0,c**2-(y-c)**2))
 def xr(y): return W-xl(y)
 _fc={}
 def font(f,cap):
@@ -56,7 +62,7 @@ def place(cv,ct,band):
     return None
 def fit():
     B=bands(); best=None
-    for cs in range(30,140):
+    for cs in range(max(8, round(30 * W / 800)), round(140 * W / 800)):
         cv=[2*cs,cs,cs,cs]; ct=round(TITLE_RATIO*cs); bl=[place(cv[i],ct,B[i]) for i in range(4)]
         if None in bl: break
         best=dict(value_cap=cv,title_cap=ct,baselines=bl)

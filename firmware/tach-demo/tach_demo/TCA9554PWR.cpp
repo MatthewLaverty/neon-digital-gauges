@@ -1,3 +1,5 @@
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3   // Waveshare ESP32-S3 2.8C only (2026-11-30); the P4 build uses round_board.h
 #include "TCA9554PWR.h"
 
 /*****************************************************  Operation register REG   ****************************************************/   
@@ -91,3 +93,5 @@ void TCA9554PWR_Init(uint8_t PinState)                  // Set the seven pins to
 {                  
   Mode_EXIOS(PinState);      
 }
+
+#endif
