@@ -3,7 +3,7 @@
 //   ESP32-P4 ...-4C        (720x720): the real speedo opening (overlay v4, O100 mm). NOT yet run on hardware.
 // Tools > Board picks the build (round_board.h). Art: tools/alt-faces/export_round_art.py speedo 2.8c | 4c.
 // Behavior: needle from Haltech 0x370 vehicle speed (simulated if absent > 1 s); day/night and brightness from the hub
-// (0x6A1, 0x6A4); red selection ring when the knob is on the speedo stop; knob tap on the speedo stop shows the data face
+// (0x6A1, 0x6A4); red selection ring around the hub when the knob is on the speedo stop; knob tap on the speedo stop shows the data face
 // (Air / Oil / Speed / Volts, hub picks the order). No startup animation and no ODO readout on this screen (the tach has them).
 // BOOT button (without a hub): click = day/night, double-click = DRIVE / SWEEP / HOLD, long press = sweep speed.
 #include <Arduino.h>
@@ -80,13 +80,16 @@ float sweepMph(uint32_t ms) {
   return 150.0f * (ph < 1 ? ph : 2 - ph);
 }
 
-// ---- selection ring just inside the opening (BEHAVIOR.md section 1)
-static const float RING_RO = OPENING_R_PX - 1.0f;
-static void ringSpans(uint16_t *dst, const uint16_t *face, float ro, float ri, uint16_t col) {   // face != null: restore
-  for (int y = 0; y < H; y++) {
-    float dy = y + 0.5f - H / 2.0f; if (fabsf(dy) >= ro) continue;
+// Selection cue (owner 2026-12-02): pulsing ring around the needle hub, outer edge at the night halo's visible edge
+// (1.65 hub radii, art/night_palette.json), drawn under the needle. Was a ring at the overlay opening, hidden by the bezel.
+#define CUE_HALO_RADII 1.65f
+static const float RING_RO = HUB_R_PX * CUE_HALO_RADII;
+static void ringSpans(uint16_t *dst, const uint16_t *face, float cx, float cy, float ro, float ri, uint16_t col) {   // face != null: restore
+  for (int y = (int)(cy - ro) - 1; y <= (int)(cy + ro) + 1; y++) {
+    if (y < 0 || y >= H) continue;
+    float dy = y + 0.5f - cy; if (fabsf(dy) >= ro) continue;
     int xo = (int)(sqrtf(ro * ro - dy * dy)), xi = fabsf(dy) < ri ? (int)(sqrtf(ri * ri - dy * dy)) : 0;
-    int a0 = W / 2 - xo, a1 = W / 2 - xi, b0 = W / 2 + xi, b1 = W / 2 + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
+    int a0 = (int)cx - xo, a1 = (int)cx - xi, b0 = (int)cx + xi, b1 = (int)cx + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
     uint16_t *r = dst + y * W;
     if (face) { memcpy(r + a0, face + y * W + a0, (a1 - a0) * 2); memcpy(r + b0, face + y * W + b0, (b1 - b0) * 2); }
     else { for (int x = a0; x < a1; x++) r[x] = col; for (int x = b0; x < b1; x++) r[x] = col; }
@@ -214,16 +217,16 @@ void loop() {
   if (fullPending[back]) { memcpy(dst, face, W * H * 2); fullPending[back] = false; for (int y = 0; y < H; y++) R.dirty[back][y] = {0, 0}; }
   else if (!dataShown) R.restore(dst, face, back);
   static bool cueDrawn[2] = {false, false}; static uint8_t cueSeqSeen = 0; static uint32_t cuePhase0 = 0;
-  if (cueDrawn[back]) { ringSpans(dst, face, RING_RO + 0.5f, RING_RO - CUE_MAX_PX - 1, 0); cueDrawn[back] = false; }
-  if (!dataShown) R.draw(dst, night ? needleNight : needleDay, mphToAngle(mph), back);
-  if (hubOn && hub.cue == STOP_SPEEDO) {
+  if (cueDrawn[back]) { ringSpans(dst, face, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO + 1.0f, RING_RO - CUE_MAX_PX - 1, 0); cueDrawn[back] = false; }
+  if (hubOn && hub.cue == STOP_SPEEDO) {                                      // under the needle; on the data face it sits at the same spot
     if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
     float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
     int w = (int)lrintf(CUE_MIN_PX + (CUE_MAX_PX - CUE_MIN_PX) * fabsf(1.0f - 2.0f * ph));
     static const uint8_t RED_DAY[3] = {232, 77, 61}, RED_NIGHT[3] = {240, 5, 50};
-    ringSpans(dst, nullptr, RING_RO, RING_RO - w, c565(night ? RED_NIGHT : RED_DAY));
+    ringSpans(dst, nullptr, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO, RING_RO - w, c565(night ? RED_NIGHT : RED_DAY));
     cueDrawn[back] = true;
   }
+  if (!dataShown) R.draw(dst, night ? needleNight : needleDay, mphToAngle(mph), back);
   board::present(dst); back ^= 1;
 
   static float blNow = 0; static int blSet = -1;

@@ -26,6 +26,7 @@ Units: ms = milliseconds, px = pixels on a 480 px face (scaled to each panel), b
 | cue_color | redline | redline = the active palette's redline tick colour (day 232,77,61; night 240,5,50). Or an R,G,B triple |
 | cue_timeout_ms | 15000 | One timeout for the red box and the knob screen sleep (CUE_TIMEOUT_MS). Every knob input restarts it; the box and the knob go dark together (2026-11-29) |
 | knob_wake_stop | temp | After the knob sleeps, the first input wakes it on the temp gauge (its active face, coolant or oil) and boxes it; that input does nothing else |
+| cue_hub_halo_radii | 1.65 | Needle-gauge cue ring: outer edge at this many hub radii (the night halo edge). `CUE_HALO_RADII` in the tach, speedo and 5" sketches (2026-12-02) |
 | cue_odo_corner_radius_px | 8 | Rounded rectangle around the ODO/TRIP readout and its legend |
 | cue_odo_padding_px | 6 | Gap between the readout and the rectangle |
 

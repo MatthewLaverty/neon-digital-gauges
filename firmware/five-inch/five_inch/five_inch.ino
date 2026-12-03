@@ -152,27 +152,21 @@ static void buildFaces(bool night, bool tempAlt, bool fuelAlt, bool lowFuel, boo
   shown.night = night; shown.tempAlt = tempAlt; shown.fuelAlt = fuelAlt; shown.lowFuel = lowFuel; shown.cel = cel; shown.eth = ethPct;
 }
 
-// ---------------- selection cue: outline of this gauge's half of the overlay opening ----------------
-static bool rrRow(float y, float x0, float y0, float x1, float y1, float r, int &a, int &b) {
-  if (y < y0 || y >= y1) return false;
-  float in = 0, dy = y < y0 + r ? y0 + r - y : y > y1 - r ? y - (y1 - r) : 0;
-  if (dy > 0) in = r - sqrtf(fmaxf(0, r * r - dy * dy));
-  a = (int)lrintf(x0 + in); b = (int)lrintf(x1 - in); return b > a;
-}
-static void cueBox(uint8_t st, float &x0, float &y0, float &x1, float &y1) {
-  y0 = HOLE_Y0; y1 = HOLE_Y1;
-  if (st == STOP_TEMP) { x0 = HOLE_X0; x1 = SPLIT_X - 2; } else { x0 = SPLIT_X + 2; x1 = HOLE_X1; }
-}
+// ---------------- selection cue (owner 2026-12-02): pulsing ring around the needle hub ----------------
+// Outer edge at the night halo's visible edge (1.65 hub radii, art/night_palette.json); drawn under the needle.
+// Was the outline of the gauge's half of the overlay opening, which the bezel hid.
+#define CUE_HALO_RADII 1.65f
 static void cueDraw(uint16_t *dst, uint8_t st, int w, uint16_t col, bool restore) {   // restore: copy the face back
-  float x0, y0, x1, y1; cueBox(st, x0, y0, x1, y1);
-  for (int y = (int)y0; y < (int)ceilf(y1) && y < H; y++) {
-    int oa, ob, ia, ib; float py = y + 0.5f;
-    if (!rrRow(py, x0, y0, x1, y1, HOLE_R, oa, ob)) continue;
-    bool inner = rrRow(py, x0 + w, y0 + w, x1 - w, y1 - w, fmaxf(HOLE_R - w, 0), ia, ib);
-    if (oa < 0) oa = 0; if (ob > W) ob = W;
+  const float cx = st == STOP_TEMP ? TEMP_PIVOT_X : FUEL_PIVOT_X, cy = st == STOP_TEMP ? TEMP_PIVOT_Y : FUEL_PIVOT_Y;
+  const float ro = (st == STOP_TEMP ? HUB_TEMP_R_PX : HUB_FUEL_R_PX) * CUE_HALO_RADII + (restore ? 1.0f : 0.0f), ri = ro - w - (restore ? 1.0f : 0.0f);
+  for (int y = (int)(cy - ro) - 1; y <= (int)(cy + ro) + 1; y++) {
+    if (y < 0 || y >= H) continue;
+    float dy = y + 0.5f - cy; if (fabsf(dy) >= ro) continue;
+    int xo = (int)sqrtf(ro * ro - dy * dy), xi = fabsf(dy) < ri ? (int)sqrtf(ri * ri - dy * dy) : 0;
+    int a0 = (int)cx - xo, a1 = (int)cx - xi, b0 = (int)cx + xi, b1 = (int)cx + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
     uint16_t *r = dst + y * W; const uint16_t *f = face + y * W;
     auto span = [&](int a, int b) { if (b <= a) return; if (restore) memcpy(r + a, f + a, (b - a) * 2); else for (int x = a; x < b; x++) r[x] = col; };
-    if (inner) { span(oa, ia); span(ib, ob); } else span(oa, ob);
+    span(a0, a1); span(b0, b1);
   }
 }
 
@@ -348,11 +342,10 @@ void loop() {
     for (int y = 0; y < H; y++) { Rt.dirty[back][y] = {0, 0}; Rf.dirty[back][y] = {0, 0}; }
   } else {
     Rt.restore(dst, face, back); Rf.restore(dst, face, back);
-    if (cueDrawn[back] != STOP_NONE) cueDraw(dst, cueDrawn[back], CUE_MAX_PX + 1, 0, true);
+    if (cueDrawn[back] != STOP_NONE) cueDraw(dst, cueDrawn[back], CUE_MAX_PX, 0, true);
   }
   cueDrawn[back] = STOP_NONE;
-  Rt.draw(dst, ndl[0][night], sT, back); Rf.draw(dst, ndl[1][night], sF, back);
-  if (hubOn && (hub.cue == STOP_TEMP || hub.cue == STOP_FUEL)) {
+  if (hubOn && (hub.cue == STOP_TEMP || hub.cue == STOP_FUEL)) {          // under the needles
     static uint8_t seqSeen = 0; static uint32_t ph0 = 0;
     if (hub.cueSeq != seqSeen) { seqSeen = hub.cueSeq; ph0 = now; }
     float ph = (float)((now - ph0) % CUE_PULSE_MS) / CUE_PULSE_MS;
@@ -360,5 +353,6 @@ void loop() {
     cueDraw(dst, hub.cue, w, night ? c565(240, 5, 50) : c565(232, 77, 61), false);
     cueDrawn[back] = hub.cue;
   }
+  Rt.draw(dst, ndl[0][night], sT, back); Rf.draw(dst, ndl[1][night], sF, back);
   present(dst);
 }

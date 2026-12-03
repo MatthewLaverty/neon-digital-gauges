@@ -88,7 +88,8 @@ for g in ('temp', 'fuel'):
           f'#define NEEDLE_{g.upper()}_PX {N[g]["pivot_px"][0] * s:.1f}f', f'#define NEEDLE_{g.upper()}_PY {N[g]["pivot_px"][1] * s:.1f}f']
     hub = Image.open(f"art/needles/{N[g]['hub_png']}").convert('RGBA'); hs = int(round(hub.width * s))
     hub = np.asarray(hub.resize((hs, hs), Image.BICUBIC))
-    L += [f'#define HUB_{g.upper()}_W {hs}', arr(f'hub_{g}_rgb', 'uint16_t', rgb565(hub[..., :3])), arr(f'hub_{g}_a', 'uint8_t', hub[..., 3])]
+    L += [f'#define HUB_{g.upper()}_R_PX {F[g]["hub_radius_mm"] * F[g]["px_per_mm"] * s:.1f}f   // hub radius on screen; night halo fades out by 1.65x',
+          f'#define HUB_{g.upper()}_W {hs}', arr(f'hub_{g}_rgb', 'uint16_t', rgb565(hub[..., :3])), arr(f'hub_{g}_a', 'uint8_t', hub[..., 3])]
 
 def mask_crop(m, g, name):   # A8 mask (480 art) -> cropped mask in region coordinates
     w = warp(m, g, Image.BILINEAR); ys, xs = np.where(w > 0)

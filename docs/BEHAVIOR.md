@@ -5,8 +5,8 @@ Settings named in `code` live in `config/cluster-config.md`. All items are owner
 ## 1. Selection cue on the cluster screens
 - **When:** the knob lands on a stop. The matching cluster screen draws a border in redline red (the active palette's redline tick colour, owner confirmed: day 232,77,61, night 240,5,50). The border pulses between 8 px and 4 px wide (`cue_width_max_px`, `cue_width_min_px`, period `cue_pulse_ms`, configurable, default 1 s: owner confirmed).
 - **Where:**
-  - Round gauges: just inside the visible aperture of the overlay, so the full ring is seen. The border follows the overlay opening, not the panel edge (owner confirmed).
-  - Temp and fuel share the 5" board; each gets its own ring.
+  - Needle gauges (tach, speedo, temp, fuel; changed 2026-12-02): a ring around the needle hub, outer edge at the night halo's visible edge (`cue_hub_halo_radii`, 1.65 hub radii), drawn under the needle. The earlier ring just inside the overlay opening was hidden by the overlay bezel on the bench (owner).
+  - Temp and fuel share the 5" board; each gets its own ring around its own hub.
   - ODO/TRIP stop: a rounded rectangle around the readout and its ODO/TRIP legend on the tach screen (`cue_odo_corner_radius_px`, `cue_odo_padding_px`).
 - **Stops (changed 2026-11-29):** one timeout, `cue_timeout_ms` (15 s, `CUE_TIMEOUT_MS` in cluster_frames.h), for both the red box and the knob screen sleep. Every turn, tap or hold restarts it, so the box and the knob screen go dark together.
 - **Wake (changed 2026-11-29):** the first input after the knob sleeps only wakes it. The knob always wakes on the temp gauge (`knob_wake_stop`), showing its active face (coolant or oil), and the cluster boxes the temp gauge. Replaces the 10 s resume window.

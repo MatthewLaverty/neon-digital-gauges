@@ -164,15 +164,19 @@ static void drawReadout(uint16_t *face, const uint16_t *base, bool trip, uint32_
   blendMask(face, lm, lw, lh, (int)lrintf(RO_XC - lw / 2.0f), y0 - LEG_GAP - lh, c565(RO_LEGEND_RGB));
 }
 
-// Selection cue (BEHAVIOR.md section 1): ring just inside the overlay opening, or a rounded box around the readout.
-static const float RING_RO = OPENING_R_PX - 1.0f;
+// Selection cue (owner 2026-12-02): pulsing ring around the needle hub, outer edge at the night halo's visible edge
+// (1.65 hub radii, art/night_palette.json), drawn under the needle. Was a ring at the overlay opening, hidden by the bezel.
+#define CUE_HALO_RADII 1.65f
+// ODO/TRIP stop: rounded box around the readout (unchanged).
+static const float RING_RO = HUB_R_PX * CUE_HALO_RADII;
 static const int CB_X0 = RO_BOX_X0 - CUE_ODO_PAD - CUE_MAX_PX, CB_Y0 = RO_BOX_Y0 - CUE_ODO_PAD - CUE_MAX_PX;
 static const int CB_X1 = RO_BOX_X1 + CUE_ODO_PAD + CUE_MAX_PX, CB_Y1 = RO_BOX_Y1 + CUE_ODO_PAD + CUE_MAX_PX;
-static void ringSpans(uint16_t *dst, const uint16_t *face, float ro, float ri, uint16_t col) {   // face != null: restore
-  for (int y = 0; y < H; y++) {
-    float dy = y + 0.5f - H / 2.0f; if (fabsf(dy) >= ro) continue;
+static void ringSpans(uint16_t *dst, const uint16_t *face, float cx, float cy, float ro, float ri, uint16_t col) {   // face != null: restore
+  for (int y = (int)(cy - ro) - 1; y <= (int)(cy + ro) + 1; y++) {
+    if (y < 0 || y >= H) continue;
+    float dy = y + 0.5f - cy; if (fabsf(dy) >= ro) continue;
     int xo = (int)(sqrtf(ro * ro - dy * dy)), xi = fabsf(dy) < ri ? (int)(sqrtf(ri * ri - dy * dy)) : 0;
-    int a0 = W / 2 - xo, a1 = W / 2 - xi, b0 = W / 2 + xi, b1 = W / 2 + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
+    int a0 = (int)cx - xo, a1 = (int)cx - xi, b0 = (int)cx + xi, b1 = (int)cx + xo; if (a0 < 0) a0 = 0; if (b1 > W) b1 = W;
     uint16_t *r = dst + y * W;
     if (face) { memcpy(r + a0, face + y * W + a0, (a1 - a0) * 2); memcpy(r + b0, face + y * W + b0, (b1 - b0) * 2); }
     else { for (int x = a0; x < a1; x++) r[x] = col; for (int x = b0; x < b1; x++) r[x] = col; }
@@ -352,10 +356,20 @@ void loop() {
   }
   // selection cue: restore where it was drawn in this buffer, draw it again on top of everything
   static uint8_t cueDrawn[2] = {STOP_NONE, STOP_NONE}; static uint8_t cueSeqSeen = 0; static uint32_t cuePhase0 = 0;
-  if (cueDrawn[back] == STOP_TACH) ringSpans(dst, face, RING_RO + 0.5f, RING_RO - CUE_MAX_PX - 1, 0);
+  if (cueDrawn[back] == STOP_TACH) ringSpans(dst, face, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO + 1.0f, RING_RO - CUE_MAX_PX - 1, 0);
   if (cueDrawn[back] == STOP_ODO) restoreBox(dst, face, {CB_X0, CB_Y0, CB_X1, CB_Y1});
   cueDrawn[back] = STOP_NONE;
   uint32_t t2 = micros(); tRestore += t2 - t1;
+  static const uint8_t RED_DAY[3] = {232, 77, 61}, RED_NIGHT[3] = {240, 5, 50};
+  const uint16_t cueCol = c565(night ? RED_NIGHT : RED_DAY);
+  int cueW = 0;
+  if (hubOn && (hub.cue == STOP_TACH || hub.cue == STOP_ODO)) {
+    if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
+    float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
+    cueW = (int)lrintf(CUE_MIN_PX + (CUE_MAX_PX - CUE_MIN_PX) * fabsf(1.0f - 2.0f * ph));
+    cueDrawn[back] = hub.cue;
+    if (hub.cue == STOP_TACH) ringSpans(dst, nullptr, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO, RING_RO - cueW, cueCol);   // under the needles
+  }
   if (boostShown) {                                                   // MAP (0x360, kPa abs) minus baro; demo follows rpm
     float mpa = canRpm ? (hd.mapKpa - hd.baroKpa) / 1000.0f : -0.065f + (rpm - 850.0f) / 7150.0f * 0.20f;
     static float sB = BOOST_MPA_MIN; sB += (mpa - sB) * 0.35f;
@@ -363,15 +377,7 @@ void loop() {
   }
   R.draw(dst, night ? needleNight : needleDay, rpmToAngle(rpm), back);
   drawNum(dst, FPS_BOX.x0 + 2, FPS_BOX.y0, fps, FPS_S, night ? 0xFB20 : 0x8410);
-  if (hubOn && (hub.cue == STOP_TACH || hub.cue == STOP_ODO)) {
-    if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
-    float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
-    int w = (int)lrintf(CUE_MIN_PX + (CUE_MAX_PX - CUE_MIN_PX) * fabsf(1.0f - 2.0f * ph));
-    static const uint8_t RED_DAY[3] = {232, 77, 61}, RED_NIGHT[3] = {240, 5, 50};
-    uint16_t col = c565(night ? RED_NIGHT : RED_DAY);
-    if (hub.cue == STOP_TACH) ringSpans(dst, nullptr, RING_RO, RING_RO - w, col); else odoCue(dst, w, col);
-    cueDrawn[back] = hub.cue;
-  }
+  if (cueW && hub.cue == STOP_ODO) odoCue(dst, cueW, cueCol);              // readout box stays on top
   uint32_t t3 = micros(); tNeedle += t3 - t2;
 
   board::present(dst);                                       // the panel switches to dst; waits until the old buffer is free

@@ -113,7 +113,7 @@ yv, xv = np.mgrid[0:D * SS, 0:D * SS] / SS; d = np.hypot(xv - D / 2, yv - D / 2)
 al = cv2.resize((d <= r).astype(np.float32), (D, D), interpolation=cv2.INTER_AREA)
 rim = cv2.resize(((d <= r) & (d > r - max(1.2, 0.06 * r))).astype(np.float32), (D, D), interpolation=cv2.INTER_AREA)
 hub = np.zeros((D, D, 4), np.uint8); hub[..., :3] = (np.array([20, 20, 20]) + rim[..., None] * np.array([28, 28, 28])).astype(np.uint8); hub[..., 3] = (al * 255).astype(np.uint8)
-L += [f'#define HUB_W {D}', f'#define HUB_H {D}',
+L += [f'#define HUB_R_PX {r:.1f}f   // hub radius; night halo fades out by 1.65x', f'#define HUB_W {D}', f'#define HUB_H {D}',
       f'static const uint16_t hub_rgb[{D * D}] = {{' + ','.join(map(str, rgb565(hub[..., :3]).ravel())) + '};',
       f'static const uint8_t hub_a[{D * D}] = {{' + ','.join(map(str, hub[..., 3].ravel())) + '};']
 
