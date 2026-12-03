@@ -84,6 +84,7 @@ float sweepMph(uint32_t ms) {
 // (1.65 hub radii, art/night_palette.json), drawn under the needle. Was a ring at the overlay opening, hidden by the bezel.
 #define CUE_HALO_RADII 1.65f
 static const float RING_RO = HUB_R_PX * CUE_HALO_RADII;
+static const float EDGE_RO = OPENING_R_PX - 1.0f;   // data face has no needle: keep the original ring just inside the opening
 static void ringSpans(uint16_t *dst, const uint16_t *face, float cx, float cy, float ro, float ri, uint16_t col) {   // face != null: restore
   for (int y = (int)(cy - ro) - 1; y <= (int)(cy + ro) + 1; y++) {
     if (y < 0 || y >= H) continue;
@@ -217,14 +218,20 @@ void loop() {
   if (fullPending[back]) { memcpy(dst, face, W * H * 2); fullPending[back] = false; for (int y = 0; y < H; y++) R.dirty[back][y] = {0, 0}; }
   else if (!dataShown) R.restore(dst, face, back);
   static bool cueDrawn[2] = {false, false}; static uint8_t cueSeqSeen = 0; static uint32_t cuePhase0 = 0;
-  if (cueDrawn[back]) { ringSpans(dst, face, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO + 1.0f, RING_RO - CUE_MAX_PX - 1, 0); cueDrawn[back] = false; }
-  if (hubOn && hub.cue == STOP_SPEEDO) {                                      // under the needle; on the data face it sits at the same spot
+  static bool cueEdge[2] = {false, false};                                    // which ring this buffer holds (edge = data face)
+  if (cueDrawn[back]) {
+    if (cueEdge[back]) ringSpans(dst, face, W / 2.0f, H / 2.0f, EDGE_RO + 1.0f, EDGE_RO - CUE_MAX_PX - 1, 0);
+    else ringSpans(dst, face, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO + 1.0f, RING_RO - CUE_MAX_PX - 1, 0);
+    cueDrawn[back] = false;
+  }
+  if (hubOn && hub.cue == STOP_SPEEDO) {                                      // needle face: hub ring under the needle; data face: edge ring
     if (hub.cueSeq != cueSeqSeen) { cueSeqSeen = hub.cueSeq; cuePhase0 = now; }
     float ph = (float)((now - cuePhase0) % CUE_PULSE_MS) / CUE_PULSE_MS;       // 8 -> 4 -> 8 px
     int w = (int)lrintf(CUE_MIN_PX + (CUE_MAX_PX - CUE_MIN_PX) * fabsf(1.0f - 2.0f * ph));
     static const uint8_t RED_DAY[3] = {232, 77, 61}, RED_NIGHT[3] = {240, 5, 50};
-    ringSpans(dst, nullptr, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO, RING_RO - w, c565(night ? RED_NIGHT : RED_DAY));
-    cueDrawn[back] = true;
+    if (dataShown) ringSpans(dst, nullptr, W / 2.0f, H / 2.0f, EDGE_RO, EDGE_RO - w, c565(night ? RED_NIGHT : RED_DAY));
+    else ringSpans(dst, nullptr, FACE_PIVOT_X, FACE_PIVOT_Y, RING_RO, RING_RO - w, c565(night ? RED_NIGHT : RED_DAY));
+    cueDrawn[back] = true; cueEdge[back] = dataShown;
   }
   if (!dataShown) R.draw(dst, night ? needleNight : needleDay, mphToAngle(mph), back);
   board::present(dst); back ^= 1;
