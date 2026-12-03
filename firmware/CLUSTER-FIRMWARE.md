@@ -49,7 +49,7 @@ To upload, plug the board in over USB-C and click **Upload**. If the port doesn'
 2. **Add the tach.** Its status line should show `hub ok`. The park-lamp switch on GPIO2 should flip the tach to night within about 0.3 s. Type `s2` into the hub's Serial Monitor (select the tach) and a red ring should pulse for 5 s. Type `s3` and a box should pulse around the readout. Type `t3` and the readout should switch to TRIP.
 3. **Add the 5".** Night should follow the switch. Type `s0` and `s1` for the cue boxes, `t0` for the oil face, and `t1` for the ethanol face. Type `t3` until the readout passes TRIP: the next tap is CAN CHECK, and the 5" switches to the monitor list.
 4. **Add the knob.** Turning should move the cue across temp, fuel, speedo, tach and ODO/TRIP. Tap should change faces on the screens. On ODO/TRIP, tap cycles ODO, TRIP, then CAN CHECK. The first turn after 5 s idle only re-shows the cue; it doesn't move.
-5. **Haltech data.** Without the ECU, the needles run their demo (tach drive cycle, 5" slow sweep). With a USB-CAN adapter, `tools/bench/fake_haltech.py` drives them.
+5. **Haltech data.** Without the ECU, the needles run their demo (tach drive cycle, 5" slow sweep). With a USB-CAN adapter, `tools/bench/fake_haltech.py` drives them (scripted scenarios), or `tools/bench/haltech_panel.py` (a window with a slider and on/off switch per channel, live).
 
 The hub's Serial Monitor takes these commands (one per line): `t<stop>` tap, `h<stop>` hold, `s<stop>` select (stops: 0 temp, 1 fuel, 2 tach, 3 ODO/TRIP, 4 speedo), `n` night toggle, `o123416` set the odometer.
 
